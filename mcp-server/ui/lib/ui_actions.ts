@@ -1,3 +1,4 @@
+import { observeAttempt, observeRenderSkipped } from "./widget_observation.js";
 /**
  * run_step calling, rate limit UX, and loading/disable logic.
  * Uses ui_state for shared state; no state export from this module.
@@ -1996,6 +1997,7 @@ export function handleToolResultAndMaybeScheduleBootstrapRetry(
   if (shouldApplyWidgetPatch && Object.keys(widgetPatch).length > 0) {
     setWidgetStateSafe(widgetPatch);
   }
+  if (!shouldPersistIncomingRender) observeRenderSkipped(renderOrderingDecision.reason);
   if (shouldPersistIncomingRender) {
     setLastToolOutput(normalized);
     if (_render) _render(normalized);
@@ -2523,6 +2525,7 @@ export async function callRunStep(
   const isBackgroundDispatch =
     options?.background === true ||
     String((extraState as Record<string, unknown> | undefined)?.__background_dispatch || "").trim().toLowerCase() === "true";
+  const observe = observeAttempt(messageText, isBackgroundDispatch || !messageText || messageText === ACTION_BOOTSTRAP_POLL);
   const cleanExtraState =
     extraState && typeof extraState === "object"
       ? { ...extraState }
@@ -2540,6 +2543,7 @@ export async function callRunStep(
   const hasBridgePath =
     transportStatus === "ready_bridge" || transportStatus === "unknown";
   if (!hasCallTool && !hasBridgePath) {
+    observe("transport_unavailable");
     if (isBackgroundDispatch) {
       return;
     }
@@ -2585,10 +2589,10 @@ export async function callRunStep(
     return;
   }
 
-  if (isRateLimited()) return;
+  if (isRateLimited()) return observe("rate_locked");
   const now = Date.now();
   if (!isBackgroundDispatch) {
-    if (now - lastCallAt < CLICK_DEBOUNCE_MS) return;
+    if (now - lastCallAt < CLICK_DEBOUNCE_MS) return observe("debounced");
     lastCallAt = now;
   }
 
@@ -2695,6 +2699,7 @@ export async function callRunStep(
   const timeoutMs = RUN_STEP_TIMEOUT_MS;
   timeoutId = setTimeout(() => {
     didTimeout = true;
+    observe("timeout");
     if (debugCalls) {
       console.log("[ui_run_step_timeout]", {
         request_id: requestId,
@@ -2732,6 +2737,7 @@ export async function callRunStep(
     });
     let resp: unknown;
     const transportUsed: "callTool" | "bridge" = transportPrimary;
+    observe("dispatch", undefined, transportPrimary, clientActionId);
     if (transportPrimary === "callTool") {
       resp = await (o as { callTool: (name: string, args: unknown) => Promise<unknown> }).callTool("run_step", payload);
     } else {
@@ -2740,7 +2746,8 @@ export async function callRunStep(
         bridgeEnabled = true;
       }
     }
-    if (didTimeout) return;
+    if (didTimeout) return observe("late_response");
+    observe("received");
     if (debugCalls) {
       console.log("[ui_run_step_response]", {
         request_id: requestId,
@@ -2757,6 +2764,7 @@ export async function callRunStep(
       : normalizedRaw;
     const resolvedResponse = resolveWidgetPayload(normalizedRaw);
     const directResult = resolvedResponse.result;
+    if (resolvedResponse.source === "none") observe("not_ingested");
     const responseCorrelation = resolveClientCorrelation({
       raw: normalizedRaw,
       result: directResult,
@@ -2846,6 +2854,9 @@ export async function callRunStep(
         };
     const livenessNotice = resolveActionLivenessNotice(nextState as Record<string, unknown>, liveness);
     const hasExplicitError = livenessNotice.failure_class !== "none";
+    if (!hasIngestedResult && resolvedResponse.source !== "none") observe("not_ingested");
+    observe(liveness.ack_status !== "accepted" ? "rejected" : liveness.state_advanced ? "accepted" : "not_advanced",
+      liveness.reason_code);
     console.log("[ui_action_liveness_ack]", {
       action_code: liveness.action_code_echo,
       client_action_id: liveness.client_action_id_echo,
@@ -2930,6 +2941,7 @@ export async function callRunStep(
       return;
     }
     if (isStartAction && transportError) {
+      observe("call_failed");
       console.log("[ui_start_dispatch_failed]", {
         reason: "transport_error",
         message: msg,
@@ -2945,6 +2957,7 @@ export async function callRunStep(
       msg.toLowerCase().includes("timeout") ||
       (e && (e as Error).name === "AbortError") ||
       (e && (e as { type?: string }).type === "timeout");
+    observe(isTimeout ? "timeout" : "call_failed");
     if (isTimeout || didTimeout) {
       if (debugCalls) {
         console.log("[ui_run_step_timeout_error]", {

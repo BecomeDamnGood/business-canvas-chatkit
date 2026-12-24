@@ -376,6 +376,7 @@ export function renderReportsDashboardHtml(params: {
 
       <section class="metrics" id="metrics"></section>
 
+      <section id="observations" class="layout" style="margin-bottom:20px"></section>
       <section class="layout">
         <div class="stack">
           <article class="panel">
@@ -602,11 +603,76 @@ export function renderReportsDashboardHtml(params: {
         \`;
       }
 
+      function renderObservations(payload) {
+        const container = document.getElementById("observations");
+        container.replaceChildren();
+        if (!payload.observations) {
+          container.textContent = "Widget diagnostics unavailable for this range. Try a shorter period.";
+          return;
+        }
+        const labels = {
+          base: "Sessions with server response", observed: "Widget data received", noClientData: "No widget data",
+          rendered: "Widget rendered", visible: "Card intersected viewport",
+          startVisible: "Start at least 50% in view", startEnabled: "Start enabled in view",
+          startBelow: "Start below widget viewport at render", belowNotSeen: "Start below viewport, no visibility logged",
+          outcomesInView: "Deliverables in view", timeInView: "Time estimate in view", invalidScore: "Score outside valid range",
+          chooseForMe: "Asked to pick a suggestion", askedHelp: "Requested explanation", finishLater: "Selected finish later",
+          observerMissing: "Visibility observer unavailable", skipped: "Incoming render skipped", rateLimit: "Rate limit",
+          timeOut: "Timeout", videoEnded: "Video reached end",
+          missingStart: "Start absent from widget", startClick: "Start clicked", startDispatch: "Start sent",
+          startReceived: "Start response received", visibleNoClick: "Start enabled in view, no click logged",
+          clickNoDispatch: "Click logged, no send logged", dispatchNoResponse: "Send logged, no reply logged",
+          input: "Input focused", drafted: "Draft started", submitted: "Text sent",
+          draftNoSubmit: "Draft started, no text send logged", scoring: "Scoring fields loaded",
+          scored: "All scores filled", partialScoring: "Scoring opened, no full set logged",
+          disabled: "Disabled button pressed", blocked: "Local action blocked", rejected: "Rejected or no advance",
+          failure: "Call, ingestion or timeout issue", uiError: "Widget error",
+          slow: "At least one response after 5 s", video: "Video played", mediaError: "Video error",
+          hidden: "Page hidden", feedback: "Reason submitted", noReason: "No reason submitted",
+          reason_time: "Too little time", reason_unclear: "Unclear instructions", reason_technical: "Technical issue",
+          reason_exploring: "Just exploring", reason_not_relevant: "Not relevant", reason_later: "Continuing later",
+          reason_other: "Other"
+        };
+        for (const section of payload.observations) {
+          const panel = document.createElement("article");
+          panel.className = "panel";
+          const title = document.createElement("h2");
+          title.textContent = section.screen === "welcome" ? "Welcome screen" : "Dream";
+          const description = document.createElement("p");
+          const base = section.counts.find(row => row.field === "base");
+          description.textContent = base.all === 0 ? "No instrumented server responses in this period." :
+            "Unique sessions. The right column counts sessions without a later step in this period. Missing signals do not prove an exit. Rows may overlap.";
+          panel.append(title, description);
+          container.append(panel);
+          if (!base.all) continue;
+          const table = document.createElement("table");
+          table.className = "daily-table";
+          table.innerHTML = "<thead><tr><th>Observation</th><th>All</th><th>No later step</th></tr></thead>";
+          const body = table.createTBody();
+          const fields = section.screen === "welcome"
+            ? ["outcomesInView","timeInView","missingStart","startBelow","belowNotSeen","startVisible","startEnabled","startClick","startDispatch","startReceived","visibleNoClick","clickNoDispatch","dispatchNoResponse"]
+            : ["phase_intro","phase_direction","phase_explanation","phase_suggestions","phase_collect","phase_compare","phase_scoring","phase_refine","phase_other","askedHelp","chooseForMe","finishLater","input","drafted","submitted","draftNoSubmit","scoring","invalidScore","scored","partialScoring"];
+          for (const field of ["base","observed","noClientData","rendered","visible", ...fields,
+            "disabled","blocked","rejected","failure","uiError","observerMissing","skipped","rateLimit","timeOut","slow","video","videoEnded","mediaError","hidden","feedback",
+            ...Object.keys(labels).filter(key => key.startsWith("reason_")), "noReason"]) {
+            const counts = section.counts.find(row => row.field === field);
+            if (!counts) continue;
+            const row = body.insertRow();
+            row.insertCell().textContent = labels[field] || "Phase · " + field.slice(6);
+            row.insertCell().textContent = counts.all;
+            row.insertCell().textContent = counts.withoutLaterStep;
+            if (field === "feedback" || field === "base") row.style.fontWeight = "bold";
+          }
+          panel.append(table);
+        }
+      }
+
       function render(payload) {
         activePayload = payload;
         fromInput.value = payload.range.from;
         toInput.value = payload.range.to;
         renderMetrics(payload);
+        renderObservations(payload);
         renderFunnel(payload);
         renderSessionsChart(payload);
         renderStepsChart(payload);

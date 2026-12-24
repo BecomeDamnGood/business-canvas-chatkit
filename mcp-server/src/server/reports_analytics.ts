@@ -1,3 +1,4 @@
+import { observationQuery, summarizeObservations } from "./observation_report.js";
 import {
   CloudWatchLogsClient,
   GetQueryResultsCommand,
@@ -55,6 +56,7 @@ export type ReportsPayload = {
   };
   summary: ReportsSummary;
   daily: ReportsDailyRow[];
+  observations?: ReturnType<typeof summarizeObservations> | null;
 };
 
 type ReportsDateRange = {
@@ -199,7 +201,7 @@ function fieldsToRecord(fields: ResultField[]): Record<string, string> {
   return record;
 }
 
-async function runInsightsQuery(
+export async function runInsightsQuery(
   queryString: string,
   startMs: number,
   endMs: number
@@ -336,6 +338,7 @@ export async function loadReportsPayload(params: {
     presentationSummaryRows,
     openedDailyRows,
     stepDailyRows,
+    observations,
   ] = await Promise.all([
     runInsightsQuery(
       `fields session_id
@@ -372,6 +375,9 @@ export async function loadReportsPayload(params: {
       range.startMs,
       range.endMs
     ),
+    runInsightsQuery(observationQuery(), range.startMs, range.endMs)
+      .then(rows => rows.length >= MAX_QUERY_ROWS ? null : summarizeObservations(rows))
+      .catch(() => null),
   ]);
 
   const openedSessions = toSafeInt(openedSummaryRows[0]?.opened_sessions);
@@ -406,5 +412,6 @@ export async function loadReportsPayload(params: {
       })),
     },
     daily: dailyRows,
+    observations,
   };
 }

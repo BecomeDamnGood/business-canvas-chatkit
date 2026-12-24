@@ -1,3 +1,4 @@
+import { actionReference } from "../shared/widget_observation.js";
 import { readFileSync } from "node:fs";
 
 import {
@@ -49,7 +50,8 @@ import { injectUiVersion, injectWidgetBase } from "./locale_resolution.js";
 function loadUiHtml(baseUrl = ""): string {
   try {
     const raw = readFileSync(new URL("../../ui/step-card.bundled.html", import.meta.url), "utf-8");
-    return injectWidgetBase(injectUiVersion(raw), baseUrl);
+    return injectWidgetBase(injectUiVersion(raw), baseUrl)
+      .replace("__BSC_DIAGNOSTICS__", process.env.WIDGET_DIAGNOSTICS === "0" ? "off" : "on");
   } catch (e) {
     console.error("[loadUiHtml] Failed:", e);
     return "<html><body>UI not available</body></html>";
@@ -173,6 +175,7 @@ function logActionLivenessOutcome(params: {
   };
   logStructuredEvent("info", "run_step_action_liveness_ack", baseContext, {
     ...shared,
+    action_ref: actionReference(context.clientActionId, context.action),
     ack_count: 1,
   });
   if (liveness.state_advanced) {
@@ -412,6 +415,10 @@ async function runStepHandler(args: RunStepHandlerArgs): Promise<{ structuredCon
         bootstrap_waiting_locale: bootstrapWaitingLocale,
         bootstrap_retry_scheduled: bootstrapRetryScheduled,
         ui_view_mode: safeString(resultUiView.mode ?? ""),
+        server_duration_ms: Date.now() - nowMs,
+        observation_screen: process.env.WIDGET_DIAGNOSTICS === "0" ? "" :
+          resultState.current_step === "step_0" && resultUiView.mode === "prestart" ? "welcome" :
+          resultState.current_step === "dream" && resultUiView.mode === "interactive" ? "dream" : "",
         ui_action_start_present: safeString(resultState.ui_action_start ?? "") === "ACTION_START",
         host_widget_session_id_present: context.hostWidgetSessionId ? "true" : "false",
         active_specialist: specialistMeta,

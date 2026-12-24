@@ -1,0 +1,321 @@
+import {
+  actions, actionReference, outcomes, type Signal, type Screen, type Observation, type Phase,
+} from "../../src/shared/widget_observation.js";
+import { observationLabels } from "./observation_copy.js";
+
+type Details = Partial<Pick<Observation, "action" | "action_ref" | "target" | "attempt" | "outcome" | "duration_ms" |
+  "transport" | "reason" | "statements" | "scores_total" | "scores_filled" | "video_seconds" | "media_error" | "viewport">>;
+type View = {
+  session: string; seq: number; screen: Screen; phase: Phase; started: number;
+  intersecting: Set<Element>; visibleSince: number | null; visible: number; draft: boolean;
+  cleanup: AbortController; seen: Set<string>;
+};
+
+let current: View | undefined;
+let instance = "";
+let ordinal = 0;
+let attempt = 0;
+let enabled = true;
+let pending: Observation[] = [];
+let timer: ReturnType<typeof setTimeout> | undefined;
+let pendingSession = "";
+const preference = "bsc.observations.off";
+const clampMs = (ms: number) => Math.min(86400000, Math.max(0, Math.round(ms)));
+const actionFor = (value: string) => actions.find(a => a === value) ?? "other";
+const outcomeFor = (value: string) => outcomes.find(o => o === value) ?? "other";
+
+async function deliver(session: string, observations: Observation[]): Promise<boolean> {
+  if (!enabled || !observations.length) return false;
+  try {
+    const endpoint = new URL("/api/widget-observations", document.baseURI);
+    if (endpoint.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(endpoint.hostname)) return false;
+    const response = await fetch(endpoint, {
+      method: "POST", credentials: "omit", referrerPolicy: "no-referrer", redirect: "error", keepalive: true,
+      headers: { "Content-Type": "text/plain;charset=UTF-8" },
+      body: JSON.stringify({ session_id: session, instance, observations }),
+    });
+    return response.status === 204;
+  } catch { return false; }
+}
+
+function flush() {
+  clearTimeout(timer);
+  timer = undefined;
+  const batch = pending;
+  pending = [];
+  if (batch.length) void deliver(pendingSession, batch);
+}
+
+function sample(view: View, signal: Signal, details: Details): Observation {
+  const now = performance.now();
+  return {
+    screen: view.screen, phase: view.phase, signal, response_seq: view.seq, ordinal: ++ordinal,
+    widget_ms: clampMs(now), elapsed_ms: clampMs(now - view.started),
+    visible_ms: clampMs(view.visible + (view.visibleSince === null ? 0 : now - view.visibleSince)),
+    draft: view.draft, ...details,
+  };
+}
+
+function record(view: View | undefined, signal: Signal, details: Details = {}) {
+  if (!enabled || !view || ordinal >= 9999) return;
+  if (pendingSession !== view.session) flush();
+  pendingSession = view.session;
+  pending.push(sample(view, signal, details));
+  if (pending.length === 16 || signal === "hidden" || signal === "pagehide") flush();
+  else if (!timer) timer = setTimeout(flush, 150);
+}
+
+export function observeBlock(value: string) {
+  record(current, "submit_blocked", {outcome: outcomeFor(value)});
+}
+
+// Capture the original screen. A successful response may render a different step before acknowledgement.
+export function observeAttempt(message: string, background: boolean) {
+  const view = background || !enabled ? undefined : current;
+  const started = view ? performance.now() : 0;
+  const id = view ? ++attempt : 0;
+  const action = actionFor(message);
+  let ref: number | undefined;
+  return (signal: Signal, outcome?: string, transport?: Observation["transport"], idForMatch?: string) => {
+    if (!view) return;
+    if (idForMatch) ref = actionReference(idForMatch, action);
+    record(view, signal, { action, action_ref: ref, attempt: id, duration_ms: clampMs(performance.now() - started),
+      ...(outcome ? { outcome: outcomeFor(outcome) } : {}), ...(transport ? { transport } : {}) });
+  };
+}
+
+export function observeInvalidScore() {
+  record(current, "score_invalid");
+}
+
+export function observeRenderSkipped(reason: string) {
+  record(current, "render_skipped", {outcome: outcomeFor(reason)});
+}
+
+function buttonAction(button: HTMLButtonElement) {
+  const fixed: Record<string, string> = { send: "ACTION_TEXT_SUBMIT", btnStart: "ACTION_START",
+    comparePickUser: "ACTION_COMPARE_PICK_USER", comparePickSuggestion: "ACTION_COMPARE_PICK_SUGGESTION" };
+  return actionFor(button.dataset.bscActionCode || fixed[button.id] || "");
+}
+
+function watch(view: View) {
+  const { signal } = view.cleanup;
+  const once = (name: Signal, details: Details = {}) => {
+    const key = name + JSON.stringify(details);
+    if (view.seen.has(key)) return;
+    view.seen.add(key);
+    record(view, name, details);
+  };
+  const measure = () => {
+    const visible = view.intersecting.size > 0 && document.visibilityState === "visible";
+    if (visible && view.visibleSince === null) {
+      view.visibleSince = performance.now();
+      record(view, "in_view");
+    } else if (!visible && view.visibleSince !== null) {
+      view.visible += performance.now() - view.visibleSince;
+      view.visibleSince = null;
+      record(view, "left_view");
+    }
+    if (visible) for (const element of view.intersecting) {
+      if (element instanceof HTMLButtonElement) {
+        const action = buttonAction(element);
+        once("control_in_view", {action});
+        once(element.disabled ? "control_disabled" : "control_enabled", {action});
+      } else {
+        once("in_view", {target: targets.get(element)});
+      }
+    }
+  };
+  const targets = new Map<Element, Observation["target"]>();
+  const selectors: Record<string, Observation["target"]> = {
+    ".card": "card", ".card-headline": "headline", ".deliverables": "outcomes", ".meta-row": "time",
+    "#input": "input", "#cardDesc video": "video", "#prompt": "prompt",
+    "#scoringPanel": "scores", "#statementsPanel": "statements",
+  };
+  for (const [selector, name] of Object.entries(selectors)) {
+    const element = document.querySelector(selector);
+    if (element) targets.set(element, name);
+  }
+  const buttons = document.querySelectorAll<HTMLButtonElement>(".card button");
+  if (view.screen === "welcome" && !document.querySelector('[data-bsc-action-role="start"]')) {
+    once("missing_start");
+  }
+  if (typeof IntersectionObserver === "function") {
+    const observer = new IntersectionObserver(entries => {
+      if (signal.aborted) return;
+      for (const entry of entries) {
+        const button = entry.target instanceof HTMLButtonElement;
+        const style = getComputedStyle(entry.target);
+        if (entry.isIntersecting && entry.intersectionRect.width > 0 && entry.intersectionRect.height > 0 && entry.intersectionRatio >= (button ? 0.5 : 0.001) &&
+            style.visibility === "visible" && style.opacity !== "0") view.intersecting.add(entry.target);
+        else view.intersecting.delete(entry.target);
+      }
+      measure();
+    }, { threshold: [0, 0.001, 0.5] });
+    targets.forEach((_, el) => observer.observe(el));
+    const changes = new MutationObserver(measure);
+    buttons.forEach(el => {
+      const rect = el.getBoundingClientRect();
+      if (rect.height > 0 && rect.top >= window.innerHeight && document.visibilityState === "visible") {
+        once("control_below_fold", {action: buttonAction(el)});
+      }
+      observer.observe(el);
+      changes.observe(el, { attributes: true, attributeFilter: ["disabled"] });
+    });
+    signal.addEventListener("abort", () => { observer.disconnect(); changes.disconnect(); });
+  } else once("observer_unavailable");
+
+  const capture = { signal, capture: true };
+  document.addEventListener("visibilitychange", () => {
+    measure();
+    record(view, document.visibilityState === "visible" ? "resumed" : "hidden");
+  }, {signal});
+  window.addEventListener("pagehide", () => record(view, "pagehide"), {signal});
+  window.addEventListener("error", event => { if (event instanceof ErrorEvent) once("runtime_error"); }, {signal});
+  window.addEventListener("unhandledrejection", () => once("unhandled_rejection"), {signal});
+  for (const name of ["pointerdown", "click"]) {
+    document.addEventListener(name, event => {
+      const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>(".card button") : null;
+      if (!button || (name === "pointerdown") !== button.disabled) return;
+      record(view, button.disabled ? "disabled_press" : "click", {action: buttonAction(button)});
+    }, capture);
+  }
+  const input = document.querySelector<HTMLTextAreaElement>("#input");
+  input?.addEventListener("focus", () => once("focus_input"), {signal});
+  input?.addEventListener("input", () => {
+    const draft = Boolean(input.value.trim());
+    if (draft === view.draft) return;
+    view.draft = draft;
+    record(view, draft ? "draft_started" : "draft_cleared");
+  }, {signal});
+  if (view.phase === "scoring") {
+    const scores = Array.from(document.querySelectorAll<HTMLInputElement>(".scoreInput"));
+    const progress = () => once("score_progress", {
+      scores_total: scores.length, scores_filled: scores.filter(el => Number(el.value) >= 1 && Number(el.value) <= 10).length,
+    });
+    progress();
+    document.getElementById("scoringClusters")?.addEventListener("input", progress, {signal});
+  }
+  const video = document.querySelector<HTMLVideoElement>("#cardDesc video");
+  const media: Record<string, Signal> = {playing: "video_play", pause: "video_pause", ended: "video_end",
+    waiting: "video_wait", error: "video_error"};
+  for (const [event, name] of Object.entries(media)) {
+    video?.addEventListener(event, () => record(view, name, {
+      video_seconds: Math.min(10000, Math.floor(video.currentTime || 0)), media_error: video.error?.code ?? 0,
+    }), {signal});
+  }
+  for (const seconds of [5, 15, 30, 60, 120]) {
+    const timeout = setTimeout(() => {
+      if (view.visibleSince !== null) record(view, "visible_checkpoint");
+    }, seconds * 1000);
+    signal.addEventListener("abort", () => clearTimeout(timeout));
+  }
+}
+
+function controls(root: HTMLElement, view: View, lang: string) {
+  const copy = observationLabels(lang);
+  const label = document.createElement("label");
+  const toggle = document.createElement("input");
+  toggle.type = "checkbox";
+  toggle.checked = enabled;
+  label.append(toggle, " ", copy.disclosure);
+  const panel = document.createElement("details");
+  const summary = document.createElement("summary");
+  summary.textContent = copy.question;
+  const select = document.createElement("select");
+  select.setAttribute("aria-label", copy.question);
+  select.add(new Option("—", ""));
+  for (const choice of copy.choices) select.add(new Option(choice.label, choice.reason));
+  const send = document.createElement("button");
+  send.type = "button";
+  send.textContent = copy.send;
+  send.disabled = true;
+  select.onchange = () => { send.disabled = !select.value; };
+  const status = document.createElement("span");
+  status.setAttribute("role", "status");
+  panel.ontoggle = () => { if (panel.open) record(view, "feedback_open"); };
+  send.onclick = async () => {
+    const reason = copy.choices.find(c => c.reason === select.value)?.reason;
+    if (!enabled || !reason || view !== current) return;
+    send.disabled = select.disabled = true;
+    flush();
+    const sent = await deliver(view.session, [sample(view, "feedback", {reason})]);
+    status.textContent = sent ? copy.thanks : copy.failed;
+    if (!sent) send.disabled = select.disabled = false;
+  };
+  panel.append(summary, select, send, status);
+  panel.hidden = !enabled;
+  toggle.onchange = () => {
+    enabled = toggle.checked;
+    panel.hidden = !enabled;
+    if (!enabled) {
+      pending = [];
+      view.cleanup.abort();
+    }
+    try { sessionStorage.setItem(preference, enabled ? "0" : "1"); } catch { /* opaque sandbox */ }
+    if (enabled) {
+      view.cleanup = new AbortController();
+      view.seen.clear();
+      view.draft = false;
+      view.started = performance.now();
+      view.visible = 0;
+      view.visibleSince = null;
+      view.intersecting.clear();
+      watch(view);
+    }
+  };
+  root.replaceChildren(label, panel);
+  root.hidden = false;
+}
+
+export function observeScreen(
+  state: Record<string, unknown>, lang: string, screen?: Screen, phase: Phase = "other",
+  statements?: number, error?: string
+) {
+  try {
+    const root = document.getElementById("observationControls");
+    if (!root || root.dataset.diagnostics === "off") return;
+    const session = String(state.bootstrap_session_id || "");
+    const seq = Number(state.response_seq);
+    const previous = current;
+    if (previous?.visibleSince != null) {
+      previous.visible += performance.now() - previous.visibleSince;
+      previous.visibleSince = null;
+    }
+    previous?.cleanup.abort();
+    current = undefined;
+    if (previous && (previous.session !== session || previous.seq !== seq || previous.screen !== screen || previous.phase !== phase)) {
+      record(previous, "screen_change");
+      flush();
+    }
+    if (!screen || !/^bs_[a-f0-9-]{36}$/.test(session) || !Number.isInteger(seq) || seq < 1 || seq > 10000) {
+      root.hidden = true;
+      return;
+    }
+    if (!instance) {
+      instance = crypto.randomUUID();
+      enabled = navigator.doNotTrack !== "1" && !(navigator as Navigator & {globalPrivacyControl?: boolean}).globalPrivacyControl;
+      try { if (sessionStorage.getItem(preference) === "1") enabled = false; } catch { /* opaque sandbox */ }
+    }
+    const same = previous && previous.session === session && previous.screen === screen &&
+      previous.phase === phase && previous.seq === seq;
+    const view: View = current = same ? previous : {
+      screen, phase, session, seq, started: performance.now(), visibleSince: null, visible: 0,
+      draft: false, cleanup: new AbortController(), intersecting: new Set<Element>(), seen: new Set<string>(),
+    };
+    if (same) {
+      view.cleanup = new AbortController();
+      view.intersecting.clear();
+    } else {
+      controls(root, view, lang);
+    }
+    if (!enabled) return;
+    view.draft = Boolean(document.querySelector<HTMLTextAreaElement>("#input")?.value.trim());
+    if (!same) record(view, error ? "render_error" : "rendered", {
+      viewport: window.innerWidth < 480 ? "small" : window.innerWidth < 768 ? "medium" : "large",
+      ...(error ? { outcome: outcomeFor(error) } : {}),
+      ...(statements !== undefined ? {statements: Math.min(10000, statements)} : {}),
+    });
+    watch(view);
+  } catch { /* Measurements must never block the canvas. */ }
+}

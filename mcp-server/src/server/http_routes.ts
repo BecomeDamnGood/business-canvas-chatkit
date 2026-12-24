@@ -55,6 +55,7 @@ import { createAppServer } from "./mcp_registration.js";
 import { loadReportsPayload, resolveReportsDateRange } from "./reports_analytics.js";
 import { renderReportsDashboardHtml } from "./reports_dashboard.js";
 import { resolveBaseUrl } from "./run_step_model_result.js";
+import { receiveWidgetObservations } from "./widget_observation.js";
 import { loadUiHtml } from "./run_step_transport.js";
 
 const DEFAULT_UI_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../ui");
@@ -202,6 +203,11 @@ const httpServer = async (req: any, res: any) => {
 
   // Apply security headers to all responses
   applySecurityHeaders(res);
+
+  if (url.pathname === "/api/widget-observations") {
+    await receiveWidgetObservations(req, res);
+    return;
+  }
 
   // OpenAI Apps Challenge endpoint (for App Store submission verification)
   if (req.method === "GET" && url.pathname === OPENAI_APPS_CHALLENGE_PATH) {

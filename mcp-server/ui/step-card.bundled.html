@@ -1765,6 +1765,27 @@
         }
       }
       
+      #observationControls {
+        margin: 10px auto 0;
+        font-size: 12px;
+        line-height: 1.5;
+        color: inherit;
+        text-align: center;
+        overflow-wrap: anywhere;
+      }
+      #observationControls :is(label, summary, select, button) { cursor: pointer; }
+      #observationControls :is(select, button) {
+        font: inherit;
+        color: inherit;
+        background: transparent;
+        border: 1px solid currentColor;
+        padding: 5px 9px;
+        border-radius: 7px;
+        margin: 5px;
+        max-width: 90%;
+      }
+      #observationControls button:disabled { opacity: .5; cursor: default; }
+      #observationControls input { vertical-align: middle; width: auto; }
     </style>
   </head>
 
@@ -1857,6 +1878,7 @@
         </div>
       </div>
       <div class="subtitle" id="uiSubtitle"></div>
+      <div id="observationControls" data-diagnostics="__BSC_DIAGNOSTICS__" hidden></div>
       <div id="debugOverlay" class="" aria-hidden="true"></div>
     </div>
 
@@ -1865,6 +1887,435 @@
 /* bundled iife */
 "use strict";
 (() => {
+  // src/shared/widget_observation.ts
+  var reasons = ["time", "unclear", "technical", "exploring", "not_relevant", "later", "other"];
+  var outcomes = [
+    "rate_limited",
+    "invalid_state",
+    "state_not_advanced",
+    "session_upgrade_required",
+    "server_error",
+    "timeout",
+    "idempotency_replay",
+    "contract_violation",
+    "missing_action",
+    "scores_incomplete",
+    "view_missing",
+    "content_missing",
+    "older_epoch",
+    "older_response_seq",
+    "host_session_mismatch",
+    "loading",
+    "empty",
+    "read_only",
+    "other"
+  ];
+  var actions = [
+    "ACTION_START",
+    "ACTION_STEP0_READY_START",
+    "ACTION_STEP0_META_RETURN",
+    "ACTION_TEXT_SUBMIT",
+    "ACTION_COMPARE_PICK_USER",
+    "ACTION_COMPARE_PICK_SUGGESTION",
+    "ACTION_DREAM_INTRO_EXPLAIN_MORE",
+    "ACTION_DREAM_INTRO_START_EXERCISE",
+    "ACTION_DREAM_WHY_GIVE_SUGGESTIONS",
+    "ACTION_DREAM_WHY_START_EXERCISE",
+    "ACTION_DREAM_SUGGESTIONS_PICK_ONE",
+    "ACTION_DREAM_SUGGESTIONS_START_EXERCISE",
+    "ACTION_DREAM_REFINE_CONFIRM",
+    "ACTION_DREAM_REFINE_START_EXERCISE",
+    "ACTION_DREAM_ESCAPE_CONTINUE",
+    "ACTION_DREAM_ESCAPE_FINISH_LATER",
+    "ACTION_DREAM_SWITCH_TO_SELF",
+    "ACTION_DREAM_EXPLAINER_CONTINUE",
+    "ACTION_DREAM_EXPLAINER_FINISH_LATER",
+    "ACTION_DREAM_EXPLAINER_REFINE_CONFIRM",
+    "ACTION_DREAM_EXPLAINER_REFINE_ADJUST",
+    "ACTION_DREAM_EXPLAINER_NEXT_STEP",
+    "ACTION_DREAM_EXPLAINER_SUBMIT_SCORES",
+    "other"
+  ];
+  function actionReference(id, action) {
+    if (!actions.some((code) => code === action) || action === "other") return void 0;
+    const match = /^ca_[0-9]{13}_(action_[a-z0-9_]+)_([a-z0-9]{8})$/.exec(id);
+    return match && match[1] === action.toLowerCase() ? parseInt(match[2], 36) : void 0;
+  }
+
+  // ui/lib/observation_copy.ts
+  var labels = {
+    en: ["Share session diagnostics (views, actions, timing and errors, no text)", "Stopping here? Share why", "Send reason", "Thank you", "Could not send", "Too little time", "Unclear instructions", "Technical issue", "Just exploring", "Not relevant", "Continuing later", "Other"],
+    nl: ["Sessiediagnostiek delen (weergaven, acties, tijden en fouten, geen tekst)", "Stop je hier? Vertel waarom", "Reden versturen", "Bedankt", "Versturen mislukt", "Te weinig tijd", "Uitleg onduidelijk", "Technisch probleem", "Ik keek alleen even", "Niet relevant", "Ik ga later verder", "Anders"],
+    de: ["Sitzungsdaten teilen (Ansichten, Aktionen, Zeiten, Fehler, kein Text)", "Warum hörst du auf?", "Grund senden", "Danke", "Senden fehlgeschlagen", "Zu wenig Zeit", "Unklare Anleitung", "Technisches Problem", "Nur umgesehen", "Nicht relevant", "Später weiter", "Anderes"],
+    fr: ["Partager le diagnostic (vues, actions, durées et erreurs, sans texte)", "Pourquoi vous arrêter ici ?", "Envoyer", "Merci", "Échec de l’envoi", "Manque de temps", "Consignes peu claires", "Problème technique", "Simple découverte", "Pas pertinent", "Je reprendrai plus tard", "Autre"],
+    es: ["Compartir diagnóstico (vistas, acciones, tiempos y errores, sin texto)", "¿Por qué paras aquí?", "Enviar", "Gracias", "Error de envío", "Poco tiempo", "Instrucciones poco claras", "Problema técnico", "Solo exploraba", "No es relevante", "Continuaré después", "Otro"],
+    it: ["Condividi diagnostica (viste, azioni, tempi ed errori, senza testo)", "Perché ti fermi qui?", "Invia", "Grazie", "Invio non riuscito", "Poco tempo", "Istruzioni poco chiare", "Problema tecnico", "Solo curiosità", "Non pertinente", "Continuo più tardi", "Altro"],
+    pt: ["Compartilhar diagnóstico (telas, ações, tempos e erros, sem texto)", "Por que parar aqui?", "Enviar", "Obrigado", "Falha ao enviar", "Pouco tempo", "Instruções confusas", "Problema técnico", "Só explorando", "Não é relevante", "Continuo depois", "Outro"],
+    hu: ["Diagnosztika megosztása (nézetek, műveletek, idők, hibák, szöveg nélkül)", "Miért állsz meg itt?", "Küldés", "Köszönjük", "Sikertelen küldés", "Kevés idő", "Nem világos útmutató", "Technikai hiba", "Csak körülnéztem", "Nem releváns", "Később folytatom", "Más"],
+    id: ["Bagikan diagnostik (tampilan, tindakan, waktu dan kesalahan, tanpa teks)", "Mengapa berhenti di sini?", "Kirim", "Terima kasih", "Gagal mengirim", "Waktu terbatas", "Petunjuk kurang jelas", "Masalah teknis", "Hanya melihat", "Tidak relevan", "Lanjut nanti", "Lainnya"],
+    ru: ["Делиться диагностикой (экраны, действия, время и ошибки, без текста)", "Почему вы остановились?", "Отправить", "Спасибо", "Ошибка отправки", "Мало времени", "Непонятные инструкции", "Техническая ошибка", "Просто смотрю", "Неактуально", "Продолжу позже", "Другое"],
+    ja: ["診断情報を共有（画面、操作、時間、エラー。入力内容は除く）", "ここでやめる理由は？", "送信", "ありがとうございます", "送信できませんでした", "時間がない", "説明が不明瞭", "技術的な問題", "見ているだけ", "関係がない", "後で続ける", "その他"],
+    ko: ["진단 정보 공유 (화면, 동작, 시간, 오류, 입력 내용 제외)", "여기서 멈추는 이유는 무엇인가요?", "보내기", "감사합니다", "전송 실패", "시간 부족", "설명이 불분명함", "기술적 문제", "둘러보는 중", "관련 없음", "나중에 계속", "기타"],
+    zh: ["分享诊断信息（页面、操作、时间和错误，不含输入文本）", "为什么在这里停止？", "发送", "谢谢", "发送失败", "时间不足", "说明不清楚", "技术问题", "只是看看", "不相关", "稍后继续", "其他"],
+    ar: ["مشاركة التشخيص (العروض والإجراءات والوقت والأخطاء، دون النصوص)", "لماذا تتوقف هنا؟", "إرسال", "شكرًا", "تعذر الإرسال", "ضيق الوقت", "التعليمات غير واضحة", "مشكلة تقنية", "أستكشف فقط", "غير ذي صلة", "سأتابع لاحقًا", "أخرى"],
+    hi: ["निदान साझा करें (स्क्रीन, क्रियाएँ, समय और त्रुटियाँ, बिना टेक्स्ट)", "यहाँ क्यों रुक रहे हैं?", "भेजें", "धन्यवाद", "भेजना विफल", "समय कम है", "निर्देश स्पष्ट नहीं", "तकनीकी समस्या", "बस देख रहा हूँ", "प्रासंगिक नहीं", "बाद में जारी रखूँगा", "अन्य"]
+  };
+  function observationLabels(lang) {
+    const [disclosure, question, send, thanks, failed, ...choices] = labels[lang.split(/[-_]/)[0]] ?? labels.en;
+    return { disclosure, question, send, thanks, failed, choices: reasons.map((reason, i) => ({ reason, label: choices[i] })) };
+  }
+
+  // ui/lib/widget_observation.ts
+  var current;
+  var instance = "";
+  var ordinal = 0;
+  var attempt = 0;
+  var enabled = true;
+  var pending = [];
+  var timer;
+  var pendingSession = "";
+  var preference = "bsc.observations.off";
+  var clampMs = (ms) => Math.min(864e5, Math.max(0, Math.round(ms)));
+  var actionFor = (value) => actions.find((a) => a === value) ?? "other";
+  var outcomeFor = (value) => outcomes.find((o) => o === value) ?? "other";
+  async function deliver(session, observations) {
+    if (!enabled || !observations.length) return false;
+    try {
+      const endpoint = new URL("/api/widget-observations", document.baseURI);
+      if (endpoint.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(endpoint.hostname)) return false;
+      const response = await fetch(endpoint, {
+        method: "POST",
+        credentials: "omit",
+        referrerPolicy: "no-referrer",
+        redirect: "error",
+        keepalive: true,
+        headers: { "Content-Type": "text/plain;charset=UTF-8" },
+        body: JSON.stringify({ session_id: session, instance, observations })
+      });
+      return response.status === 204;
+    } catch {
+      return false;
+    }
+  }
+  function flush() {
+    clearTimeout(timer);
+    timer = void 0;
+    const batch = pending;
+    pending = [];
+    if (batch.length) void deliver(pendingSession, batch);
+  }
+  function sample(view, signal, details) {
+    const now = performance.now();
+    return {
+      screen: view.screen,
+      phase: view.phase,
+      signal,
+      response_seq: view.seq,
+      ordinal: ++ordinal,
+      widget_ms: clampMs(now),
+      elapsed_ms: clampMs(now - view.started),
+      visible_ms: clampMs(view.visible + (view.visibleSince === null ? 0 : now - view.visibleSince)),
+      draft: view.draft,
+      ...details
+    };
+  }
+  function record(view, signal, details = {}) {
+    if (!enabled || !view || ordinal >= 9999) return;
+    if (pendingSession !== view.session) flush();
+    pendingSession = view.session;
+    pending.push(sample(view, signal, details));
+    if (pending.length === 16 || signal === "hidden" || signal === "pagehide") flush();
+    else if (!timer) timer = setTimeout(flush, 150);
+  }
+  function observeBlock(value) {
+    record(current, "submit_blocked", { outcome: outcomeFor(value) });
+  }
+  function observeAttempt(message, background) {
+    const view = background || !enabled ? void 0 : current;
+    const started = view ? performance.now() : 0;
+    const id = view ? ++attempt : 0;
+    const action = actionFor(message);
+    let ref;
+    return (signal, outcome, transport, idForMatch) => {
+      if (!view) return;
+      if (idForMatch) ref = actionReference(idForMatch, action);
+      record(view, signal, {
+        action,
+        action_ref: ref,
+        attempt: id,
+        duration_ms: clampMs(performance.now() - started),
+        ...outcome ? { outcome: outcomeFor(outcome) } : {},
+        ...transport ? { transport } : {}
+      });
+    };
+  }
+  function observeInvalidScore() {
+    record(current, "score_invalid");
+  }
+  function observeRenderSkipped(reason) {
+    record(current, "render_skipped", { outcome: outcomeFor(reason) });
+  }
+  function buttonAction(button) {
+    const fixed = {
+      send: "ACTION_TEXT_SUBMIT",
+      btnStart: "ACTION_START",
+      comparePickUser: "ACTION_COMPARE_PICK_USER",
+      comparePickSuggestion: "ACTION_COMPARE_PICK_SUGGESTION"
+    };
+    return actionFor(button.dataset.bscActionCode || fixed[button.id] || "");
+  }
+  function watch(view) {
+    const { signal } = view.cleanup;
+    const once = (name, details = {}) => {
+      const key = name + JSON.stringify(details);
+      if (view.seen.has(key)) return;
+      view.seen.add(key);
+      record(view, name, details);
+    };
+    const measure = () => {
+      const visible = view.intersecting.size > 0 && document.visibilityState === "visible";
+      if (visible && view.visibleSince === null) {
+        view.visibleSince = performance.now();
+        record(view, "in_view");
+      } else if (!visible && view.visibleSince !== null) {
+        view.visible += performance.now() - view.visibleSince;
+        view.visibleSince = null;
+        record(view, "left_view");
+      }
+      if (visible) for (const element of view.intersecting) {
+        if (element instanceof HTMLButtonElement) {
+          const action = buttonAction(element);
+          once("control_in_view", { action });
+          once(element.disabled ? "control_disabled" : "control_enabled", { action });
+        } else {
+          once("in_view", { target: targets.get(element) });
+        }
+      }
+    };
+    const targets = /* @__PURE__ */ new Map();
+    const selectors = {
+      ".card": "card",
+      ".card-headline": "headline",
+      ".deliverables": "outcomes",
+      ".meta-row": "time",
+      "#input": "input",
+      "#cardDesc video": "video",
+      "#prompt": "prompt",
+      "#scoringPanel": "scores",
+      "#statementsPanel": "statements"
+    };
+    for (const [selector, name] of Object.entries(selectors)) {
+      const element = document.querySelector(selector);
+      if (element) targets.set(element, name);
+    }
+    const buttons = document.querySelectorAll(".card button");
+    if (view.screen === "welcome" && !document.querySelector('[data-bsc-action-role="start"]')) {
+      once("missing_start");
+    }
+    if (typeof IntersectionObserver === "function") {
+      const observer = new IntersectionObserver((entries) => {
+        if (signal.aborted) return;
+        for (const entry of entries) {
+          const button = entry.target instanceof HTMLButtonElement;
+          const style = getComputedStyle(entry.target);
+          if (entry.isIntersecting && entry.intersectionRect.width > 0 && entry.intersectionRect.height > 0 && entry.intersectionRatio >= (button ? 0.5 : 1e-3) && style.visibility === "visible" && style.opacity !== "0") view.intersecting.add(entry.target);
+          else view.intersecting.delete(entry.target);
+        }
+        measure();
+      }, { threshold: [0, 1e-3, 0.5] });
+      targets.forEach((_, el) => observer.observe(el));
+      const changes = new MutationObserver(measure);
+      buttons.forEach((el) => {
+        const rect = el.getBoundingClientRect();
+        if (rect.height > 0 && rect.top >= window.innerHeight && document.visibilityState === "visible") {
+          once("control_below_fold", { action: buttonAction(el) });
+        }
+        observer.observe(el);
+        changes.observe(el, { attributes: true, attributeFilter: ["disabled"] });
+      });
+      signal.addEventListener("abort", () => {
+        observer.disconnect();
+        changes.disconnect();
+      });
+    } else once("observer_unavailable");
+    const capture = { signal, capture: true };
+    document.addEventListener("visibilitychange", () => {
+      measure();
+      record(view, document.visibilityState === "visible" ? "resumed" : "hidden");
+    }, { signal });
+    window.addEventListener("pagehide", () => record(view, "pagehide"), { signal });
+    window.addEventListener("error", (event) => {
+      if (event instanceof ErrorEvent) once("runtime_error");
+    }, { signal });
+    window.addEventListener("unhandledrejection", () => once("unhandled_rejection"), { signal });
+    for (const name of ["pointerdown", "click"]) {
+      document.addEventListener(name, (event) => {
+        const button = event.target instanceof Element ? event.target.closest(".card button") : null;
+        if (!button || name === "pointerdown" !== button.disabled) return;
+        record(view, button.disabled ? "disabled_press" : "click", { action: buttonAction(button) });
+      }, capture);
+    }
+    const input = document.querySelector("#input");
+    input?.addEventListener("focus", () => once("focus_input"), { signal });
+    input?.addEventListener("input", () => {
+      const draft = Boolean(input.value.trim());
+      if (draft === view.draft) return;
+      view.draft = draft;
+      record(view, draft ? "draft_started" : "draft_cleared");
+    }, { signal });
+    if (view.phase === "scoring") {
+      const scores = Array.from(document.querySelectorAll(".scoreInput"));
+      const progress = () => once("score_progress", {
+        scores_total: scores.length,
+        scores_filled: scores.filter((el) => Number(el.value) >= 1 && Number(el.value) <= 10).length
+      });
+      progress();
+      document.getElementById("scoringClusters")?.addEventListener("input", progress, { signal });
+    }
+    const video = document.querySelector("#cardDesc video");
+    const media = {
+      playing: "video_play",
+      pause: "video_pause",
+      ended: "video_end",
+      waiting: "video_wait",
+      error: "video_error"
+    };
+    for (const [event, name] of Object.entries(media)) {
+      video?.addEventListener(event, () => record(view, name, {
+        video_seconds: Math.min(1e4, Math.floor(video.currentTime || 0)),
+        media_error: video.error?.code ?? 0
+      }), { signal });
+    }
+    for (const seconds of [5, 15, 30, 60, 120]) {
+      const timeout = setTimeout(() => {
+        if (view.visibleSince !== null) record(view, "visible_checkpoint");
+      }, seconds * 1e3);
+      signal.addEventListener("abort", () => clearTimeout(timeout));
+    }
+  }
+  function controls(root, view, lang) {
+    const copy = observationLabels(lang);
+    const label = document.createElement("label");
+    const toggle = document.createElement("input");
+    toggle.type = "checkbox";
+    toggle.checked = enabled;
+    label.append(toggle, " ", copy.disclosure);
+    const panel = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = copy.question;
+    const select = document.createElement("select");
+    select.setAttribute("aria-label", copy.question);
+    select.add(new Option("—", ""));
+    for (const choice of copy.choices) select.add(new Option(choice.label, choice.reason));
+    const send = document.createElement("button");
+    send.type = "button";
+    send.textContent = copy.send;
+    send.disabled = true;
+    select.onchange = () => {
+      send.disabled = !select.value;
+    };
+    const status = document.createElement("span");
+    status.setAttribute("role", "status");
+    panel.ontoggle = () => {
+      if (panel.open) record(view, "feedback_open");
+    };
+    send.onclick = async () => {
+      const reason = copy.choices.find((c) => c.reason === select.value)?.reason;
+      if (!enabled || !reason || view !== current) return;
+      send.disabled = select.disabled = true;
+      flush();
+      const sent = await deliver(view.session, [sample(view, "feedback", { reason })]);
+      status.textContent = sent ? copy.thanks : copy.failed;
+      if (!sent) send.disabled = select.disabled = false;
+    };
+    panel.append(summary, select, send, status);
+    panel.hidden = !enabled;
+    toggle.onchange = () => {
+      enabled = toggle.checked;
+      panel.hidden = !enabled;
+      if (!enabled) {
+        pending = [];
+        view.cleanup.abort();
+      }
+      try {
+        sessionStorage.setItem(preference, enabled ? "0" : "1");
+      } catch {
+      }
+      if (enabled) {
+        view.cleanup = new AbortController();
+        view.seen.clear();
+        view.draft = false;
+        view.started = performance.now();
+        view.visible = 0;
+        view.visibleSince = null;
+        view.intersecting.clear();
+        watch(view);
+      }
+    };
+    root.replaceChildren(label, panel);
+    root.hidden = false;
+  }
+  function observeScreen(state, lang, screen, phase = "other", statements, error) {
+    try {
+      const root = document.getElementById("observationControls");
+      if (!root || root.dataset.diagnostics === "off") return;
+      const session = String(state.bootstrap_session_id || "");
+      const seq = Number(state.response_seq);
+      const previous = current;
+      if (previous?.visibleSince != null) {
+        previous.visible += performance.now() - previous.visibleSince;
+        previous.visibleSince = null;
+      }
+      previous?.cleanup.abort();
+      current = void 0;
+      if (previous && (previous.session !== session || previous.seq !== seq || previous.screen !== screen || previous.phase !== phase)) {
+        record(previous, "screen_change");
+        flush();
+      }
+      if (!screen || !/^bs_[a-f0-9-]{36}$/.test(session) || !Number.isInteger(seq) || seq < 1 || seq > 1e4) {
+        root.hidden = true;
+        return;
+      }
+      if (!instance) {
+        instance = crypto.randomUUID();
+        enabled = navigator.doNotTrack !== "1" && !navigator.globalPrivacyControl;
+        try {
+          if (sessionStorage.getItem(preference) === "1") enabled = false;
+        } catch {
+        }
+      }
+      const same = previous && previous.session === session && previous.screen === screen && previous.phase === phase && previous.seq === seq;
+      const view = current = same ? previous : {
+        screen,
+        phase,
+        session,
+        seq,
+        started: performance.now(),
+        visibleSince: null,
+        visible: 0,
+        draft: false,
+        cleanup: new AbortController(),
+        intersecting: /* @__PURE__ */ new Set(),
+        seen: /* @__PURE__ */ new Set()
+      };
+      if (same) {
+        view.cleanup = new AbortController();
+        view.intersecting.clear();
+      } else {
+        controls(root, view, lang);
+      }
+      if (!enabled) return;
+      view.draft = Boolean(document.querySelector("#input")?.value.trim());
+      if (!same) record(view, error ? "render_error" : "rendered", {
+        viewport: window.innerWidth < 480 ? "small" : window.innerWidth < 768 ? "medium" : "large",
+        ...error ? { outcome: outcomeFor(error) } : {},
+        ...statements !== void 0 ? { statements: Math.min(1e4, statements) } : {}
+      });
+      watch(view);
+    } catch {
+    }
+  }
+
   // src/steps/step_registry.ts
   var STEP_REGISTRY_ORDER = [
     "step_0",
@@ -2412,7 +2863,7 @@
         }
       }
     }
-    function flush() {
+    function flush2() {
       if (!buf) return;
       appendTextPreservingLines(buf, bold);
       buf = "";
@@ -2431,15 +2882,15 @@
       }
       const tag = s.slice(lt + 1, gt).trim().toLowerCase();
       if (tag === "strong") {
-        flush();
+        flush2();
         bold = true;
       } else if (tag === "/strong") {
-        flush();
+        flush2();
         bold = false;
       }
       i = gt + 1;
     }
-    flush();
+    flush2();
     while (el.firstChild) el.removeChild(el.firstChild);
     el.appendChild(fragment);
   }
@@ -2548,8 +2999,8 @@
     let i = 0;
     while (i < lines.length) {
       const currentRaw = String(lines[i] || "");
-      const current = currentRaw.trim();
-      if (!current) {
+      const current2 = currentRaw.trim();
+      if (!current2) {
         i += 1;
         continue;
       }
@@ -2913,8 +3364,8 @@
     _t = config.t;
     lastCallAt = 0;
   }
-  function setBridgeEnabled(enabled) {
-    bridgeEnabled = enabled;
+  function setBridgeEnabled(enabled2) {
+    bridgeEnabled = enabled2;
   }
   function isHtmlElement(value) {
     return typeof HTMLElement !== "undefined" && value instanceof HTMLElement;
@@ -3234,8 +3685,8 @@
       client_ingest_delta_ms: deltaMs
     };
   }
-  function stableKeyFingerprint(record, maxKeys = 8) {
-    const keys = Object.keys(record).sort();
+  function stableKeyFingerprint(record2, maxKeys = 8) {
+    const keys = Object.keys(record2).sort();
     if (keys.length === 0) return "-";
     const clipped = keys.slice(0, maxKeys).join(",");
     if (keys.length <= maxKeys) return clipped;
@@ -3410,19 +3861,19 @@
       host_widget_session_id: ordering.hostWidgetSessionId
     };
   }
-  function decideOrderingPatch(current, incoming) {
+  function decideOrderingPatch(current2, incoming) {
     if (!hasValidBootstrapOrdering(incoming)) return { apply: false, reason: "incoming_invalid" };
-    if (!hasValidBootstrapOrdering(current)) return { apply: true, reason: "current_missing" };
-    if (current.sessionId && incoming.sessionId && current.sessionId === incoming.sessionId && current.hostWidgetSessionId && incoming.hostWidgetSessionId && current.hostWidgetSessionId !== incoming.hostWidgetSessionId) {
+    if (!hasValidBootstrapOrdering(current2)) return { apply: true, reason: "current_missing" };
+    if (current2.sessionId && incoming.sessionId && current2.sessionId === incoming.sessionId && current2.hostWidgetSessionId && incoming.hostWidgetSessionId && current2.hostWidgetSessionId !== incoming.hostWidgetSessionId) {
       return { apply: false, reason: "host_session_mismatch" };
     }
-    if (current.sessionId && incoming.sessionId && current.sessionId !== incoming.sessionId) {
+    if (current2.sessionId && incoming.sessionId && current2.sessionId !== incoming.sessionId) {
       return { apply: true, reason: "new_session" };
     }
-    if (incoming.epoch > current.epoch) return { apply: true, reason: "new_epoch" };
-    if (incoming.epoch < current.epoch) return { apply: false, reason: "older_epoch" };
-    if (incoming.responseSeq > current.responseSeq) return { apply: true, reason: "new_response_seq" };
-    if (incoming.responseSeq === current.responseSeq) return { apply: false, reason: "same_response_seq" };
+    if (incoming.epoch > current2.epoch) return { apply: true, reason: "new_epoch" };
+    if (incoming.epoch < current2.epoch) return { apply: false, reason: "older_epoch" };
+    if (incoming.responseSeq > current2.responseSeq) return { apply: true, reason: "new_response_seq" };
+    if (incoming.responseSeq === current2.responseSeq) return { apply: false, reason: "same_response_seq" };
     return { apply: false, reason: "older_response_seq" };
   }
   function mergeOutboundOrdering(params) {
@@ -4135,8 +4586,8 @@
       if (Array.isArray(value)) {
         return `[${value.map((entry) => stableSerialize(entry, seen)).join(",")}]`;
       }
-      const record = value;
-      return `{${Object.keys(record).sort().map((key) => `${key}:${stableSerialize(record[key], seen)}`).join(",")}}`;
+      const record2 = value;
+      return `{${Object.keys(record2).sort().map((key) => `${key}:${stableSerialize(record2[key], seen)}`).join(",")}}`;
     };
     let changed = false;
     for (const k of keys) {
@@ -4309,6 +4760,7 @@
     if (shouldApplyWidgetPatch && Object.keys(widgetPatch).length > 0) {
       setWidgetStateSafe(widgetPatch);
     }
+    if (!shouldPersistIncomingRender) observeRenderSkipped(renderOrderingDecision.reason);
     if (shouldPersistIncomingRender) {
       setLastToolOutput(normalized);
       if (_render) _render(normalized);
@@ -4349,11 +4801,11 @@
     if (!msg || typeof msg !== "object") return false;
     if (msg.jsonrpc !== "2.0" || !msg.id) return false;
     const id = String(msg.id);
-    const pending = pendingBridgeCalls.get(id);
-    if (!pending) return false;
+    const pending2 = pendingBridgeCalls.get(id);
+    if (!pending2) return false;
     pendingBridgeCalls.delete(id);
-    if (msg.error) pending.reject(msg.error);
-    else pending.resolve(msg.result);
+    if (msg.error) pending2.reject(msg.error);
+    else pending2.resolve(msg.result);
     return true;
   }
   var DROP_KEYS = /* @__PURE__ */ new Set(["signal", "abortSignal", "controller", "abortController"]);
@@ -4560,9 +5012,9 @@
       clearInlineNotice();
     }, delay);
   }
-  function setSendEnabled(enabled) {
+  function setSendEnabled(enabled2) {
     const el = document.getElementById("send");
-    if (el) el.disabled = getIsLoading() || !enabled;
+    if (el) el.disabled = getIsLoading() || !enabled2;
   }
   function setLoading(next) {
     const loading = isRateLimited() ? true : Boolean(next);
@@ -4730,6 +5182,7 @@
     const messageText = String(message || "").trim();
     const isStartAction = messageText === "ACTION_START";
     const isBackgroundDispatch = options?.background === true || String(extraState?.__background_dispatch || "").trim().toLowerCase() === "true";
+    const observe = observeAttempt(messageText, isBackgroundDispatch || !messageText || messageText === ACTION_BOOTSTRAP_POLL);
     const cleanExtraState = extraState && typeof extraState === "object" ? { ...extraState } : void 0;
     const latestSnapshot = globalThis.__BSC_LATEST__ || {};
     const latestState = toRecord2(latestSnapshot.state);
@@ -4743,6 +5196,7 @@
     const hasCallTool = transportStatus === "ready_callTool";
     const hasBridgePath = transportStatus === "ready_bridge" || transportStatus === "unknown";
     if (!hasCallTool && !hasBridgePath) {
+      observe("transport_unavailable");
       if (isBackgroundDispatch) {
         return;
       }
@@ -4787,10 +5241,10 @@
       if (errEl && _t) errEl.textContent = _t(uiLang(state2), "errorMessage");
       return;
     }
-    if (isRateLimited()) return;
+    if (isRateLimited()) return observe("rate_locked");
     const now = Date.now();
     if (!isBackgroundDispatch) {
-      if (now - lastCallAt < CLICK_DEBOUNCE_MS) return;
+      if (now - lastCallAt < CLICK_DEBOUNCE_MS) return observe("debounced");
       lastCallAt = now;
     }
     const hasToolOutput = Boolean(o.toolOutput) || Boolean(getLastToolOutput() && Object.keys(getLastToolOutput()).length);
@@ -4882,6 +5336,7 @@
     const timeoutMs = RUN_STEP_TIMEOUT_MS;
     timeoutId = setTimeout(() => {
       didTimeout = true;
+      observe("timeout");
       if (debugCalls) {
         console.log("[ui_run_step_timeout]", {
           request_id: requestId,
@@ -4918,6 +5373,7 @@
       });
       let resp;
       const transportUsed = transportPrimary;
+      observe("dispatch", void 0, transportPrimary, clientActionId);
       if (transportPrimary === "callTool") {
         resp = await o.callTool("run_step", payload);
       } else {
@@ -4926,7 +5382,8 @@
           bridgeEnabled = true;
         }
       }
-      if (didTimeout) return;
+      if (didTimeout) return observe("late_response");
+      observe("received");
       if (debugCalls) {
         console.log("[ui_run_step_response]", {
           request_id: requestId,
@@ -4941,6 +5398,7 @@
       const payloadForIngest = isBackgroundDispatch ? stripActionLivenessFromCanonicalEnvelope(applyToolResult(normalizedRaw)) : normalizedRaw;
       const resolvedResponse = resolveWidgetPayload2(normalizedRaw);
       const directResult = resolvedResponse.result;
+      if (resolvedResponse.source === "none") observe("not_ingested");
       const responseCorrelation = resolveClientCorrelation({
         raw: normalizedRaw,
         result: directResult,
@@ -5007,6 +5465,11 @@
       };
       const livenessNotice = resolveActionLivenessNotice(nextState, liveness);
       const hasExplicitError = livenessNotice.failure_class !== "none";
+      if (!hasIngestedResult && resolvedResponse.source !== "none") observe("not_ingested");
+      observe(
+        liveness.ack_status !== "accepted" ? "rejected" : liveness.state_advanced ? "accepted" : "not_advanced",
+        liveness.reason_code
+      );
       console.log("[ui_action_liveness_ack]", {
         action_code: liveness.action_code_echo,
         client_action_id: liveness.client_action_id_echo,
@@ -5088,6 +5551,7 @@
         return;
       }
       if (isStartAction && transportError) {
+        observe("call_failed");
         console.log("[ui_start_dispatch_failed]", {
           reason: "transport_error",
           message: msg
@@ -5100,6 +5564,7 @@
         return;
       }
       const isTimeout = msg.toLowerCase().includes("timeout") || e && e.name === "AbortError" || e && e.type === "timeout";
+      observe(isTimeout ? "timeout" : "call_failed");
       if (isTimeout || didTimeout) {
         if (debugCalls) {
           console.log("[ui_run_step_timeout_error]", {
@@ -5190,11 +5655,11 @@
     } : null;
     const scoringRaw = toRecord3(contract.scoring);
     const scoringClusters = Array.isArray(scoringRaw.clusters) ? scoringRaw.clusters.map((entry) => {
-      const record = toRecord3(entry);
-      const statementIndices = Array.isArray(record.statement_indices) ? record.statement_indices.map((value) => String(value ?? "").trim()).filter((value) => value !== "") : [].map((value) => Number(value)).filter((value) => Number.isFinite(value) && value >= 0).map((value) => Math.trunc(value));
+      const record2 = toRecord3(entry);
+      const statementIndices = Array.isArray(record2.statement_indices) ? record2.statement_indices.map((value) => String(value ?? "").trim()).filter((value) => value !== "") : [].map((value) => Number(value)).filter((value) => Number.isFinite(value) && value >= 0).map((value) => Math.trunc(value));
       if (statementIndices.length === 0) return null;
       return {
-        theme: String(record.theme || "").trim(),
+        theme: String(record2.theme || "").trim(),
         statementIndices
       };
     }).filter((entry) => Boolean(entry)) : [];
@@ -5308,8 +5773,8 @@ ${String(item || "").trim()}`.trim())
   function compareAllowedActionsFromUiPayload(uiPayloadRaw) {
     const uiPayload = toRecord3(uiPayloadRaw);
     const actionContract = toRecord3(uiPayload.action_contract);
-    const actions = Array.isArray(actionContract.actions) ? actionContract.actions.map((entry) => toRecord3(entry)).filter((entry) => String(entry.action_code || "").trim().length > 0) : [];
-    return actions.map((action) => {
+    const actions2 = Array.isArray(actionContract.actions) ? actionContract.actions.map((entry) => toRecord3(entry)).filter((entry) => String(entry.action_code || "").trim().length > 0) : [];
+    return actions2.map((action) => {
       const id = String(action.id || "").trim();
       const actionCode = String(action.action_code || "").trim();
       const label = String(action.label || "").trim();
@@ -5330,16 +5795,16 @@ ${String(item || "").trim()}`.trim())
   }
   function readPendingInteraction(uiPayloadRaw) {
     const uiPayload = toRecord3(uiPayloadRaw);
-    const pending = toRecord3(uiPayload.pending_interaction);
-    const kind = String(pending.kind || "").trim();
-    const status = String(pending.status || "").trim();
+    const pending2 = toRecord3(uiPayload.pending_interaction);
+    const kind = String(pending2.kind || "").trim();
+    const status = String(pending2.status || "").trim();
     if ((kind === "text_compare" || kind === "list_compare") && status === "pending") {
-      const renderModelRaw = toRecord3(pending.render_model);
+      const renderModelRaw = toRecord3(pending2.render_model);
       const mode = String(renderModelRaw.mode || "").trim().toLowerCase() === "list" ? "list" : "text";
       if (kind === "list_compare" && mode === "list" || kind === "text_compare" && mode === "text") {
         const allowedActions = compareAllowedActionsFromUiPayload({
           action_contract: uiPayload.action_contract,
-          pending_interaction: pending
+          pending_interaction: pending2
         });
         const hasUserPickAction = allowedActions.some((action) => action.role === "compare_pick_user");
         const hasSuggestionPickAction = allowedActions.some((action) => action.role === "compare_pick_suggestion");
@@ -5352,7 +5817,7 @@ ${String(item || "").trim()}`.trim())
         const hasComparableValues = mode === "list" ? userItems.length > 0 || suggestionItems.length > 0 || Boolean(userText) || Boolean(suggestionText) : Boolean(userText) || Boolean(suggestionText);
         if (allowedActions.length > 0 && hasUserPickAction && hasSuggestionPickAction && userLabel && suggestionLabel && hasComparableValues) {
           return {
-            id: String(pending.id || "").trim(),
+            id: String(pending2.id || "").trim(),
             kind,
             status: "pending",
             allowedActions,
@@ -5395,7 +5860,7 @@ ${String(item || "").trim()}`.trim())
     const compareHasComparableValues = compare.currentItems.length > 0 || compare.suggestedItems.length > 0 || Boolean(compare.currentValue) || Boolean(compare.suggestedValue);
     if (!compareHasComparableValues) return null;
     return {
-      id: String(pending.id || "dream_builder_compare").trim(),
+      id: String(pending2.id || "dream_builder_compare").trim(),
       kind: "list_compare",
       status: "pending",
       allowedActions: compareActions,
@@ -5426,8 +5891,8 @@ ${String(item || "").trim()}`.trim())
   function actionDescriptorForRole(resultData, role) {
     const roleNorm = String(role || "").trim().toLowerCase();
     if (!roleNorm) return null;
-    const actions = actionContractActionsForResult(resultData);
-    for (const action of actions) {
+    const actions2 = actionContractActionsForResult(resultData);
+    for (const action of actions2) {
       if (String(action.role || "").trim().toLowerCase() !== roleNorm) continue;
       const actionCode = String(action.action_code || "").trim();
       if (!actionCode) continue;
@@ -5581,7 +6046,10 @@ ${String(item || "").trim()}`.trim())
     }
     if (action.role === "score_submit") {
       const pendingScores = collectPendingScoresForContractAction();
-      if (!pendingScores) return;
+      if (!pendingScores) {
+        observeBlock("scores_incomplete");
+        return;
+      }
       callRunStep(action.actionCode, { __pending_scores: pendingScores });
       return;
     }
@@ -5969,6 +6437,7 @@ ${String(item || "").trim()}`.trim())
       const actionCode = String(action.actionCode || "").trim();
       if (!label || !actionCode) continue;
       const btn = document.createElement("button");
+      btn.dataset.bscActionCode = actionCode;
       btn.className = "choiceBtn";
       btn.type = "button";
       btn.textContent = label;
@@ -6130,11 +6599,16 @@ ${String(item || "").trim()}`.trim())
     const startHint = document.getElementById("startHint");
     const primaryActionWrap = document.getElementById("primaryActionWrap");
     const auxiliaryActionWrap = document.getElementById("auxiliaryActionWrap");
-    if (!inputWrap || !btnStart2 || !startHint) return;
+    const diagnosticScreen = state.current_step === "dream" ? "dream" : state.current_step === "step_0" ? viewModeRaw === "prestart" ? "welcome" : "validation" : void 0;
+    if (!inputWrap || !btnStart2 || !startHint) {
+      observeScreen(state, lang, diagnosticScreen, "blocked", void 0, "content_missing");
+      return;
+    }
     const isLoading = getIsLoading();
     const startActionCode = actionCodeForRole(result, "start");
     const hasStartAction = startActionCode.length > 0;
     if (!hasExplicitServerRouting) {
+      observeScreen(state, lang, diagnosticScreen, "blocked", void 0, "view_missing");
       console.warn("[ui_contract_missing_view_mode_fail_closed]", {
         payload_source: resolved.source,
         view_mode: viewMode || "",
@@ -6196,14 +6670,15 @@ ${String(item || "").trim()}`.trim())
       }
     }
     const showPreStart = serverExplicitPrestart;
-    const current = !showPreStart ? state.current_step || "step_0" : "step_0";
-    const idx = stepIndex(current);
-    const stepTitle = serverExplicitWaiting ? "" : stepperLabelForLang(current, lang) || extractStepTitle(current, lang);
+    const current2 = !showPreStart ? state.current_step || "step_0" : "step_0";
+    const idx = stepIndex(current2);
+    const stepTitle = serverExplicitWaiting ? "" : stepperLabelForLang(current2, lang) || extractStepTitle(current2, lang);
     buildStepper(idx, stepTitle, lang);
     if (badge) badge.textContent = String(idx + 1).padStart(2, "0");
     const compareContractFailureReason = readCompareContractFailureReason(uiPayload);
     const contractFailureReason = errorObj?.type === "contract_warning" ? String(errorObj.reason || state.reason_code || "contract_violation").trim().toLowerCase() : compareContractFailureReason;
     if (contractFailureReason) {
+      observeScreen(state, lang, diagnosticScreen, "blocked", void 0, "contract_violation");
       inputWrap.style.display = "none";
       const choiceWrap = document.getElementById("choiceWrap");
       if (choiceWrap) choiceWrap.style.display = "none";
@@ -6282,11 +6757,11 @@ ${String(item || "").trim()}`.trim())
       badge.style.display = showBadge ? "block" : "none";
     }
     if (sectionTitleEl) {
-      if (showPreStart && current === "step_0") {
+      if (showPreStart && current2 === "step_0") {
         sectionTitleEl.textContent = getSectionTitle(lang, "step_0", "");
-      } else if (!showPreStart && current !== "step_0" && showStepIntroChrome) {
+      } else if (!showPreStart && current2 !== "step_0" && showStepIntroChrome) {
         const businessName = String(state?.business_name || "").trim();
-        sectionTitleEl.textContent = getSectionTitle(lang, current, businessName);
+        sectionTitleEl.textContent = getSectionTitle(lang, current2, businessName);
       } else {
         sectionTitleEl.textContent = "";
       }
@@ -6297,7 +6772,7 @@ ${String(item || "").trim()}`.trim())
       if (raw === "builder_collect" || raw === "builder_scoring" || raw === "builder_refine") return raw;
       return "self";
     })();
-    const isDreamExplainerMode = current === "dream" && dreamRuntimeMode !== "self";
+    const isDreamExplainerMode = current2 === "dream" && dreamRuntimeMode !== "self";
     const lastSpecialist = state?.last_specialist_result || {};
     const isDreamStepPreExercise = false;
     if (showPreStart) {
@@ -6340,14 +6815,22 @@ ${String(item || "").trim()}`.trim())
       }
       if (isLoading) setLoading(false);
       btnStart2.disabled = getIsLoading() || !hasStartAction;
+      observeScreen(
+        state,
+        lang,
+        diagnosticScreen,
+        viewModeRaw === "prestart" ? "welcome" : "blocked",
+        void 0,
+        viewModeRaw === "prestart" ? void 0 : "view_missing"
+      );
       return;
     }
     inputWrap.style.display = "none";
-    inputWrap.classList.toggle("is-step0-ask-layout", current === "step_0");
+    inputWrap.classList.toggle("is-step0-ask-layout", current2 === "step_0");
     btnStart2.style.display = "none";
     startHint.textContent = "";
     startHint.style.display = "none";
-    const isDreamDirectionView = current === "dream" && String(state.dream_awaiting_direction || "").trim() === "true";
+    const isDreamDirectionView = current2 === "dream" && String(state.dream_awaiting_direction || "").trim() === "true";
     const uiViewVariant = String(uiView.variant || "").trim();
     const dreamBuilderContract = readDreamBuilderContract(uiPayload);
     const dreamBuilderPhase = dreamBuilderContract?.phase || "";
@@ -6360,7 +6843,7 @@ ${String(item || "").trim()}`.trim())
     const isViewModeCompare = compareActive;
     const singleValueContent = compareActive ? null : readSingleValueCardContent(uiPayload);
     const structuredSuggestionsContent = compareActive ? null : decorateStructuredSuggestionItemsForStep({
-      stepId: current,
+      stepId: current2,
       lang,
       content: readStructuredSuggestionsCardContent(uiPayload)
     });
@@ -6369,7 +6852,7 @@ ${String(item || "").trim()}`.trim())
     const promptBody = uiPayload.prompt && typeof uiPayload.prompt.body === "string" ? String(uiPayload.prompt.body || "") : "";
     const promptRaw = uiQuestionText || String(specialist.question || "").trim() || (result?.prompt && typeof result.prompt === "string" ? result.prompt : "") || promptBody;
     const bodyRaw = resolveWidgetBodyText({
-      currentStep: current,
+      currentStep: current2,
       resultText: result?.text,
       specialist,
       promptBody,
@@ -6394,7 +6877,7 @@ ${String(item || "").trim()}`.trim())
     const hasRenderableInteractiveContent = compareActive || Boolean(dreamBuilderContract) || hasSemanticCardContent || hasBodyContent || hasPromptContent || hasStructuredActions || hasSpecialOwner;
     if (!hasRenderableInteractiveContent) {
       console.warn("[ui_contract_interactive_content_absent]", {
-        current_step: current,
+        current_step: current2,
         view_mode: viewMode || "",
         payload_source: resolved.source,
         reason_code: "interactive_content_absent",
@@ -6403,6 +6886,7 @@ ${String(item || "").trim()}`.trim())
         has_structured_actions: hasStructuredActions,
         contract_owner: contractOwner
       });
+      observeScreen(state, lang, diagnosticScreen, "blocked", void 0, "content_missing");
       inputWrap.style.display = "none";
       const choiceWrap = document.getElementById("choiceWrap");
       if (choiceWrap) choiceWrap.style.display = "none";
@@ -6432,22 +6916,22 @@ ${String(item || "").trim()}`.trim())
       cardDescEl.style.display = "block";
       cardDescEl.classList.add("has-grid");
       const isBenProfile = String(specialist.meta_topic || "").trim().toUpperCase() === "BEN_PROFILE";
-      const isStep0AskLayout = current === "step_0" && !isBenProfile;
-      const shouldAppendDreamStepVideo = current === "dream" && showStepIntroChrome && dreamRuntimeMode === "self" && !isDreamDirectionView && !compareActive;
+      const isStep0AskLayout = current2 === "step_0" && !isBenProfile;
+      const shouldAppendDreamStepVideo = current2 === "dream" && showStepIntroChrome && dreamRuntimeMode === "self" && !isDreamDirectionView && !compareActive;
       const shouldAppendPurposeStepVideo = shouldRenderPurposeStepIntroVideo({
-        currentStep: current,
+        currentStep: current2,
         showStepIntroChrome,
         compareActive,
         lang
       });
       const shouldAppendBigWhyStepVideo = shouldRenderBigWhyStepIntroVideo({
-        currentStep: current,
+        currentStep: current2,
         showStepIntroChrome,
         compareActive,
         lang
       });
       const shouldAppendRoleStepVideo = shouldRenderRoleStepIntroVideo({
-        currentStep: current,
+        currentStep: current2,
         showStepIntroChrome,
         compareActive,
         lang
@@ -6493,7 +6977,7 @@ ${String(item || "").trim()}`.trim())
     applyPendingWidgetScroll();
     const purposeInstructionHintEl = document.getElementById("purposeInstructionHint");
     if (purposeInstructionHintEl) {
-      const showPurposeHint = current === "purpose" && uiFlags.showPurposeHint === true;
+      const showPurposeHint = current2 === "purpose" && uiFlags.showPurposeHint === true;
       if (showPurposeHint) {
         purposeInstructionHintEl.style.display = "block";
         purposeInstructionHintEl.textContent = uiText2(
@@ -6513,14 +6997,14 @@ ${String(item || "").trim()}`.trim())
     const canonicalDreamStatements = Array.isArray(state.dream_builder_statements) && state.dream_builder_statements.length > 0 ? state.dream_builder_statements : [];
     let statementsArray = dreamBuilderContract?.statements && dreamBuilderContract.statements.length > 0 ? dreamBuilderContract.statements : canonicalDreamStatements.length > 0 ? canonicalDreamStatements : Array.isArray(specialistStatements) ? specialistStatements : [];
     const lastStatements = Array.isArray(lastSpecialist.statements) ? lastSpecialist.statements : [];
-    if (current === "dream" && isDreamExplainerMode && (!statementsArray || statementsArray.length === 0)) {
+    if (current2 === "dream" && isDreamExplainerMode && (!statementsArray || statementsArray.length === 0)) {
       if (lastStatements.length > 0) {
         statementsArray = lastStatements;
       } else if (canonicalDreamStatements.length > 0) {
         statementsArray = canonicalDreamStatements;
       }
     }
-    const isScoringView = current === "dream" && dreamBuilderContract?.phase === "scoring";
+    const isScoringView = current2 === "dream" && dreamBuilderContract?.phase === "scoring";
     if (isScoringView) {
       let updateScoringClusterHeader2 = function(ci) {
         const clusterDiv = document.querySelector(
@@ -6629,7 +7113,10 @@ ${String(item || "").trim()}`.trim())
       }
       const scoringScoreByStatement = win.__dreamScoringScoreByStatement;
       const scoringClustersEl = document.getElementById("scoringClusters");
-      if (!scoringClustersEl) return;
+      if (!scoringClustersEl) {
+        observeScreen(state, lang, diagnosticScreen, "blocked", void 0, "content_missing");
+        return;
+      }
       scoringClustersEl.innerHTML = "";
       for (let cii = 0; cii < clusters.length; cii++) {
         const cluster = clusters[cii];
@@ -6700,6 +7187,7 @@ ${String(item || "").trim()}`.trim())
           let val = input3.value.trim();
           const n = Number(val);
           if (val !== "" && (isNaN(n) || n < 1 || n > 10)) {
+            observeInvalidScore();
             input3.value = "";
             val = "";
           } else if (val !== "" && n >= 1 && n <= 10) {
@@ -6727,6 +7215,7 @@ ${String(item || "").trim()}`.trim())
         latestState
       );
       globalThis.__BSC_LATEST__ = { state: latestScoringState, lang };
+      observeScreen(state, lang, diagnosticScreen, "scoring", statementsArray.length);
       if (isLoading) setLoading(false);
       return;
     }
@@ -6736,7 +7225,7 @@ ${String(item || "").trim()}`.trim())
       scoringPanelPost.style.display = "none";
     }
     const scoringWindow = globalThis;
-    if (!shouldRetainDreamScoringClientScores({ currentStep: current, isScoringView })) {
+    if (!shouldRetainDreamScoringClientScores({ currentStep: current2, isScoringView })) {
       scoringWindow.__dreamScoringScores = [];
       scoringWindow.__dreamScoringScoreByStatement = {};
     }
@@ -6747,7 +7236,7 @@ ${String(item || "").trim()}`.trim())
       if (statementsPanelEl) statementsPanelEl.style.display = "none";
     } else if (isDreamDirectionView) {
       if (statementsPanelEl) statementsPanelEl.style.display = "none";
-    } else if (current === "dream" && (dreamBuilderViewContract.hasExplicitStatementsVisible ? dreamBuilderViewContract.statementsVisible : isViewModeDreamBuilderCollect || isViewModeDreamBuilderRefine) && Array.isArray(statementsArray) && statementsArray.length > 0 && statementsArray.length < 20) {
+    } else if (current2 === "dream" && (dreamBuilderViewContract.hasExplicitStatementsVisible ? dreamBuilderViewContract.statementsVisible : isViewModeDreamBuilderCollect || isViewModeDreamBuilderRefine) && Array.isArray(statementsArray) && statementsArray.length > 0 && statementsArray.length < 20) {
       if (statementsPanelEl) statementsPanelEl.style.display = "block";
       if (statementsTitleEl)
         statementsTitleEl.textContent = t(lang, "dreamBuilder.statements.title");
@@ -6863,7 +7352,7 @@ ${String(item || "").trim()}`.trim())
     if (debugEl) {
       if (debugMode) {
         const debugPayload = {
-          current_step: current,
+          current_step: current2,
           active_specialist: activeSpecialist,
           "specialist.action": String(specialist.action || ""),
           promptRaw200: (promptRaw || "").slice(0, 200),
@@ -6891,6 +7380,9 @@ ${String(item || "").trim()}`.trim())
       latestState
     );
     globalThis.__BSC_LATEST__ = { state: latestInteractiveState, lang };
+    const codes = structuredActions.map((action) => action.actionCode);
+    const phase = current2 === "step_0" ? (uiView.interaction_state || state.step0_interaction_state) === "step0_ready" ? "ready" : "business_name" : compareActive ? "compare" : dreamBuilderPhase || (isViewModeDreamBuilderCollect ? "collect" : isViewModeDreamBuilderRefine ? "refine" : isDreamDirectionView ? "direction" : codes.some((code) => code.startsWith("ACTION_DREAM_INTRO_")) ? "intro" : codes.some((code) => code.startsWith("ACTION_DREAM_WHY_")) ? "explanation" : codes.some((code) => code.startsWith("ACTION_DREAM_SUGGESTIONS_")) ? "suggestions" : codes.includes("ACTION_DREAM_REFINE_CONFIRM") ? "refine" : "other");
+    observeScreen(state, lang, diagnosticScreen, phase, current2 === "dream" ? statementsArray.length : void 0);
     if (getIsLoading()) setLoading(false);
   }
 
@@ -6984,9 +7476,9 @@ ${String(item || "").trim()}`.trim())
   }
   function ensureLocalDevOpenAiShim() {
     if (!isLocalDev) return;
-    const current = globalThis.openai;
-    if (current && typeof current.callTool === "function") return;
-    const next = current && typeof current === "object" ? current : {};
+    const current2 = globalThis.openai;
+    if (current2 && typeof current2.callTool === "function") return;
+    const next = current2 && typeof current2 === "object" ? current2 : {};
     next.callTool = (name, args) => callToolViaLocalMcp(name, args);
     if (!next.toolOutput || typeof next.toolOutput !== "object") next.toolOutput = {};
     if (!next.toolResponseMetadata || typeof next.toolResponseMetadata !== "object") next.toolResponseMetadata = {};
@@ -7014,26 +7506,26 @@ ${String(item || "").trim()}`.trim())
   function latestPendingInteraction() {
     const result = latestWidgetResult();
     const ui = result && typeof result.ui === "object" ? result.ui : {};
-    const pending = ui && typeof ui.pending_interaction === "object" ? ui.pending_interaction : {};
-    const kind = String(pending.kind || "").trim().toLowerCase();
-    const status = String(pending.status || "").trim().toLowerCase();
+    const pending2 = ui && typeof ui.pending_interaction === "object" ? ui.pending_interaction : {};
+    const kind = String(pending2.kind || "").trim().toLowerCase();
+    const status = String(pending2.status || "").trim().toLowerCase();
     if (kind !== "text_compare" && kind !== "list_compare" || status !== "pending") return null;
-    const allowedActions = Array.isArray(pending.allowed_actions) ? pending.allowed_actions : [];
+    const allowedActions = Array.isArray(pending2.allowed_actions) ? pending2.allowed_actions : [];
     return {
-      id: String(pending.id || "").trim(),
+      id: String(pending2.id || "").trim(),
       allowedActions
     };
   }
   function pendingInteractionAction(actionId) {
-    const pending = latestPendingInteraction();
-    if (!pending) return null;
-    for (const action of pending.allowedActions) {
+    const pending2 = latestPendingInteraction();
+    if (!pending2) return null;
+    for (const action of pending2.allowedActions) {
       if (!action || typeof action !== "object") continue;
       if (String(action.id || "").trim() !== String(actionId || "").trim()) continue;
       const actionCode = String(action.action_code || "").trim();
       if (!actionCode) continue;
       return {
-        interactionId: pending.id,
+        interactionId: pending2.id,
         actionCode
       };
     }
@@ -7056,8 +7548,8 @@ ${String(item || "").trim()}`.trim())
     const result = latestWidgetResult();
     const ui = result && typeof result.ui === "object" ? result.ui : {};
     const actionContract = ui && typeof ui.action_contract === "object" ? ui.action_contract : {};
-    const actions = Array.isArray(actionContract.actions) ? actionContract.actions : [];
-    for (const action of actions) {
+    const actions2 = Array.isArray(actionContract.actions) ? actionContract.actions : [];
+    for (const action of actions2) {
       if (!action || typeof action !== "object") continue;
       if (String(action.role || "").trim().toLowerCase() !== roleNorm) continue;
       const actionCode = String(action.action_code || "").trim();
@@ -7210,15 +7702,16 @@ ${String(item || "").trim()}`.trim())
     setSendEnabled(inputVal.length > 0);
   }
   function submitWidgetInput() {
-    if (getIsLoading()) return;
+    if (getIsLoading()) return observeBlock("loading");
     const input = document.getElementById("input");
-    if (input?.disabled === true || input?.readOnly === true) return;
+    if (input?.disabled === true || input?.readOnly === true) return observeBlock("read_only");
     const inputVal = (input?.value || "").trim();
-    if (!inputVal) return;
+    if (!inputVal) return observeBlock("empty");
     clearPendingStep0Prewarm();
     const submitActionCode = actionCodeFromState("ui_action_text_submit");
     const submitPayloadMode = actionPayloadModeFromState("ui_action_text_submit") || "text";
     if (!submitActionCode) {
+      observeBlock("missing_action");
       console.warn("[ui_action_missing]", { state_key: "ui_action_text_submit" });
       setInlineNotice(
         uiStringFromContract("error.contract.body")

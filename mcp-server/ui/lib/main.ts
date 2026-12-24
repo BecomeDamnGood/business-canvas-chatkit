@@ -1,4 +1,5 @@
 // @ts-nocheck
+import { observeBlock } from "./widget_observation.js";
 import { t } from "./ui_constants.js";
 import { collectPartialPendingScoresForContractAction, render } from "./ui_render.js";
 import { stripInlineText } from "./ui_text.js";
@@ -385,15 +386,16 @@ import { getIsLoading, setSessionStarted, setSessionWelcomeShown } from "./ui_st
     setSendEnabled(inputVal.length > 0);
   }
   function submitWidgetInput() {
-    if (getIsLoading()) return;
+    if (getIsLoading()) return observeBlock("loading");
     const input = document.getElementById("input");
-    if (input?.disabled === true || input?.readOnly === true) return;
+    if (input?.disabled === true || input?.readOnly === true) return observeBlock("read_only");
     const inputVal = (input?.value || "").trim();
-    if (!inputVal) return;
+    if (!inputVal) return observeBlock("empty");
     clearPendingStep0Prewarm();
     const submitActionCode = actionCodeFromState("ui_action_text_submit");
     const submitPayloadMode = actionPayloadModeFromState("ui_action_text_submit") || "text";
     if (!submitActionCode) {
+      observeBlock("missing_action");
       console.warn("[ui_action_missing]", { state_key: "ui_action_text_submit" });
       setInlineNotice(
         uiStringFromContract("error.contract.body")

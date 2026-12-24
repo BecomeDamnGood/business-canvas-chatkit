@@ -1765,6 +1765,27 @@
         }
       }
       
+      #observationControls {
+        margin: 10px auto 0;
+        font-size: 12px;
+        line-height: 1.5;
+        color: inherit;
+        text-align: center;
+        overflow-wrap: anywhere;
+      }
+      #observationControls :is(label, summary, select, button) { cursor: pointer; }
+      #observationControls :is(select, button) {
+        font: inherit;
+        color: inherit;
+        background: transparent;
+        border: 1px solid currentColor;
+        padding: 5px 9px;
+        border-radius: 7px;
+        margin: 5px;
+        max-width: 90%;
+      }
+      #observationControls button:disabled { opacity: .5; cursor: default; }
+      #observationControls input { vertical-align: middle; width: auto; }
     </style>
   </head>
 
@@ -1857,6 +1878,7 @@
         </div>
       </div>
       <div class="subtitle" id="uiSubtitle"></div>
+      <div id="observationControls" data-diagnostics="__BSC_DIAGNOSTICS__" hidden></div>
       <div id="debugOverlay" class="" aria-hidden="true"></div>
     </div>
 

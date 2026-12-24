@@ -1,3 +1,4 @@
+import { observeScreen, observeBlock, observeInvalidScore } from "./widget_observation.js";
 /**
  * Main card rendering, choice buttons, stepper, formatText, error views.
  */
@@ -777,7 +778,7 @@ function dispatchContractAction(action: RenderableContractAction): void {
   }
   if (action.role === "score_submit") {
     const pendingScores = collectPendingScoresForContractAction();
-    if (!pendingScores) return;
+    if (!pendingScores) { observeBlock("scores_incomplete"); return; }
     callRunStep(action.actionCode, { __pending_scores: pendingScores });
     return;
   }
@@ -1422,6 +1423,7 @@ export function renderChoiceButtons(choices: Choice[] | null | undefined, result
     const actionCode = String(action.actionCode || "").trim();
     if (!label || !actionCode) continue;
     const btn = document.createElement("button");
+    btn.dataset.bscActionCode = actionCode;
     btn.className = "choiceBtn";
     btn.type = "button";
     btn.textContent = label;
@@ -1657,11 +1659,17 @@ export function render(overrideToolOutput?: unknown): void {
   const startHint = document.getElementById("startHint");
   const primaryActionWrap = document.getElementById("primaryActionWrap");
   const auxiliaryActionWrap = document.getElementById("auxiliaryActionWrap");
-  if (!inputWrap || !btnStart || !startHint) return;
+  const diagnosticScreen = state.current_step === "dream" ? "dream" :
+    state.current_step === "step_0" ? (viewModeRaw === "prestart" ? "welcome" : "validation") : undefined;
+  if (!inputWrap || !btnStart || !startHint) {
+    observeScreen(state, lang, diagnosticScreen, "blocked", undefined, "content_missing");
+    return;
+  }
   const isLoading = getIsLoading();
   const startActionCode = actionCodeForRole(result, "start");
   const hasStartAction = startActionCode.length > 0;
   if (!hasExplicitServerRouting) {
+    observeScreen(state, lang, diagnosticScreen, "blocked", undefined, "view_missing");
     console.warn("[ui_contract_missing_view_mode_fail_closed]", {
       payload_source: resolved.source,
       view_mode: viewMode || "",
@@ -1742,6 +1750,7 @@ export function render(overrideToolOutput?: unknown): void {
       ? String(errorObj.reason || state.reason_code || "contract_violation").trim().toLowerCase()
       : compareContractFailureReason;
   if (contractFailureReason) {
+    observeScreen(state, lang, diagnosticScreen, "blocked", undefined, "contract_violation");
     inputWrap.style.display = "none";
     const choiceWrap = document.getElementById("choiceWrap");
     if (choiceWrap) choiceWrap.style.display = "none";
@@ -1884,6 +1893,8 @@ export function render(overrideToolOutput?: unknown): void {
     }
     if (isLoading) setLoading(false);
     (btnStart as HTMLButtonElement).disabled = getIsLoading() || !hasStartAction;
+    observeScreen(state, lang, diagnosticScreen, viewModeRaw === "prestart" ? "welcome" : "blocked",
+      undefined, viewModeRaw === "prestart" ? undefined : "view_missing");
     return;
   }
 
@@ -1972,6 +1983,7 @@ export function render(overrideToolOutput?: unknown): void {
       has_structured_actions: hasStructuredActions,
       contract_owner: contractOwner,
     });
+    observeScreen(state, lang, diagnosticScreen, "blocked", undefined, "content_missing");
     inputWrap.style.display = "none";
     const choiceWrap = document.getElementById("choiceWrap");
     if (choiceWrap) choiceWrap.style.display = "none";
@@ -2175,7 +2187,10 @@ export function render(overrideToolOutput?: unknown): void {
     const scoringScoreByStatement = win.__dreamScoringScoreByStatement;
 
     const scoringClustersEl = document.getElementById("scoringClusters");
-    if (!scoringClustersEl) return;
+    if (!scoringClustersEl) {
+      observeScreen(state, lang, diagnosticScreen, "blocked", undefined, "content_missing");
+      return;
+    }
     scoringClustersEl.innerHTML = "";
     for (let cii = 0; cii < clusters.length; cii++) {
       const cluster = clusters[cii];
@@ -2337,6 +2352,7 @@ export function render(overrideToolOutput?: unknown): void {
         let val = (input as HTMLInputElement).value.trim();
         const n = Number(val);
         if (val !== "" && (isNaN(n) || n < 1 || n > 10)) {
+          observeInvalidScore();
           (input as HTMLInputElement).value = "";
           val = "";
         } else if (val !== "" && n >= 1 && n <= 10) {
@@ -2367,6 +2383,7 @@ export function render(overrideToolOutput?: unknown): void {
     );
     (globalThis as { __BSC_LATEST__?: { state: Record<string, unknown>; lang: string } }).__BSC_LATEST__ =
       { state: latestScoringState, lang };
+    observeScreen(state, lang, diagnosticScreen, "scoring", statementsArray.length);
 
     if (isLoading) setLoading(false);
     return;
@@ -2567,6 +2584,18 @@ export function render(overrideToolOutput?: unknown): void {
   );
   (globalThis as { __BSC_LATEST__?: { state: Record<string, unknown>; lang: string } }).__BSC_LATEST__ =
     { state: latestInteractiveState, lang };
+
+  const codes = structuredActions.map(action => action.actionCode);
+  const phase = current === "step_0" ? ((uiView.interaction_state || state.step0_interaction_state) === "step0_ready" ? "ready" : "business_name")
+    : compareActive ? "compare" : dreamBuilderPhase || (
+      isViewModeDreamBuilderCollect ? "collect" : isViewModeDreamBuilderRefine ? "refine"
+      : isDreamDirectionView ? "direction"
+      : codes.some(code => code.startsWith("ACTION_DREAM_INTRO_")) ? "intro"
+      : codes.some(code => code.startsWith("ACTION_DREAM_WHY_")) ? "explanation"
+      : codes.some(code => code.startsWith("ACTION_DREAM_SUGGESTIONS_")) ? "suggestions"
+      : codes.includes("ACTION_DREAM_REFINE_CONFIRM") ? "refine" : "other"
+    );
+  observeScreen(state, lang, diagnosticScreen, phase, current === "dream" ? statementsArray.length : undefined);
 
   if (getIsLoading()) setLoading(false);
 }
