@@ -1,7 +1,7 @@
 import type { ServerResponse } from "node:http";
 import { logStructuredEvent } from "./observability.js";
 import { normalizeBootstrapSessionId } from "./ordering_parity.js";
-import { captureBadRequests, describeRpcMethod, type RejectionDetails } from "./rpc_rejection.js";
+import { captureBadRequests, describeRpcMethod, validationCell, type RejectionDetails } from "./rpc_rejection.js";
 import { VERSION } from "./server_config.js";
 import { sessionRef } from "./shared_session_store.js";
 
@@ -20,7 +20,9 @@ export class RequestTrace {
   private failure?: { failure_stage: Stage; failure_class: string; failure_source: string };
   private timedOut = false;
   private rpc = "unknown";
+  private protocol = "absent";
   private result = "none";
+  private cell?: string;
   private rejection?: RejectionDetails;
   private body?: unknown;
 
@@ -40,7 +42,8 @@ export class RequestTrace {
   }
 
   watchBadRequests(protocol: string) {
-    captureBadRequests(this.res, protocol, () => this.body, details => { this.rejection = details; });
+    this.protocol = !protocol ? "absent" : /^\d{4}-\d{2}-\d{2}$/.test(protocol) ? protocol : "non_date";
+    captureBadRequests(this.res, protocol, () => this.body, details => { this.rejection = details; }, () => this.cell);
   }
 
   method(body: unknown) {
@@ -62,9 +65,10 @@ export class RequestTrace {
   }
 
   fail(source: "sdk" | "send" | "response" | "handler" | "step", error: unknown) {
+    if (source === "sdk" && error instanceof Error) this.cell ??= validationCell(error);
     if (this.failure?.failure_source === source) return;
     const name = (error as Error)?.name;
-    const failure_class = ["Error","TypeError","SyntaxError","RangeError","TimeoutError","AbortError","McpError","ZodError"]
+    const failure_class = ["Error","TypeError","SyntaxError","RangeError","TimeoutError","AbortError","McpError","ProtocolError","ZodError"]
       .find(c => c === name) ?? "other";
     this.failure = {failure_stage: this.stage, failure_class, failure_source: source};
     this.emit("mcp_trace_error", true);
@@ -81,7 +85,7 @@ export class RequestTrace {
       {correlation_id: this.correlationId, trace_id: this.traceId, session_id: this.session},
       {
         version: VERSION, session_ref: this.session ? sessionRef(this.session) : undefined,
-        rpc_method: this.rpc, rpc_result: this.result, stage: this.stage,
+        rpc_protocol: this.protocol, rpc_method: this.rpc, rpc_result: this.result, stage: this.stage,
         stage_ms: Math.round(now - this.since), request_ms: Math.round(now - this.start),
         completed_ms: JSON.stringify(this.times), timed_out: this.timedOut,
         headers_sent: this.res.headersSent, writable_ended: this.res.writableEnded,

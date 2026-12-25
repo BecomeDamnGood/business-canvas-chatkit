@@ -5,7 +5,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import os from "node:os";
 
-import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { NodeStreamableHTTPServerTransport, toNodeHandler, toWebRequest } from "@modelcontextprotocol/node";
+import { createMcpHandler, isLegacyRequest } from "@modelcontextprotocol/server";
 
 import {
   MCP_TOOL_CONTRACT_FAMILY_VERSION,
@@ -64,7 +65,7 @@ const UI_ALLOWED_FILES = new Set(["step-card.bundled.html"]);
 const DEFAULT_SHUTDOWN_GRACE_MS = 10_000;
 const MCP_CORS_ALLOWED_METHODS = "POST, GET, DELETE, OPTIONS";
 const MCP_CORS_ALLOWED_HEADERS =
-  "Content-Type, Accept, Authorization, Last-Event-ID, Mcp-Session-Id, Mcp-Protocol-Version, X-Correlation-Id";
+  "Content-Type, Accept, Authorization, Last-Event-ID, Mcp-Session-Id, Mcp-Protocol-Version, Mcp-Method, Mcp-Name, X-Correlation-Id";
 const REPORTS_PATH = "/reports";
 const REPORTS_API_PATH = "/api/reports";
 const REPORTS_FRAME_ANCESTORS = [
@@ -618,41 +619,21 @@ const httpServer = async (req: any, res: any) => {
     const baseUrl = resolveBaseUrl(req);
     const trace = new RequestTrace(correlationId, traceId, res);
     trace.watchBadRequests(getHeader(req, "mcp-protocol-version"));
-    const mcpServer = createAppServer(baseUrl, trace);
-    const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
-
-    const send = transport.send.bind(transport);
-    transport.send = async (message, options) => {
-      trace.send(message);
-      try {
-        await send(message, options);
-        trace.mark("sdk_sent");
-      } catch (error) {
-        trace.fail("send", error);
-        throw error;
-      }
+    let shutdown: (() => Promise<void>) | undefined;
+    const closeExchange = () => {
+      const close = shutdown;
+      shutdown = undefined;
+      void close?.().catch(error => trace.fail("sdk", error));
     };
-    const previousError = mcpServer.server.onerror;
-    mcpServer.server.onerror = error => {
-      trace.fail("sdk", error);
-      previousError?.call(mcpServer.server, error);
-    };
-
-    res.on("close", () => {
-      transport.close();
-      mcpServer.close();
-    });
+    res.once("close", closeExchange);
 
     let timeout: NodeJS.Timeout | null = null;
     try {
       let parsedBody: unknown | undefined = undefined;
 
-      // Pre-parse only when headers are spec-compliant, otherwise let SDK handle 406/415.
-      const shouldPreParse =
-        req.method === "POST" &&
-        acceptHeader.includes("application/json") &&
-        acceptHeader.includes("text/event-stream") &&
-        contentType.includes("application/json");
+      // Bound the body before classifying either protocol. The SDK validates Accept.
+      const shouldPreParse = req.method === "POST" &&
+        contentType.split(";")[0].trim().toLowerCase() === "application/json";
 
       if (shouldPreParse) {
         let raw: Buffer;
@@ -773,8 +754,7 @@ const httpServer = async (req: any, res: any) => {
           res.writeHead(errPayload.status, { "Content-Type": "application/json" });
           res.end(JSON.stringify(errPayload.payload));
         }
-        try { transport.close(); } catch {}
-        try { mcpServer.close(); } catch {}
+        closeExchange();
       }, REQUEST_TIMEOUT_MS);
 
       if (MCP_SIMULATED_HANDLE_DELAY_MS > 0) {
@@ -798,9 +778,53 @@ const httpServer = async (req: any, res: any) => {
       }
 
       trace.mark("connect");
-      await mcpServer.connect(transport);
-      trace.mark("sdk_dispatch");
-      await transport.handleRequest(req, res, parsedBody);
+      if (res.destroyed || res.writableEnded) return;
+      const legacy = !shouldPreParse || await isLegacyRequest(await toWebRequest(req, parsedBody), parsedBody);
+      if (res.destroyed || res.writableEnded) return;
+      if (legacy) {
+        // Keep 2025 clients on JSON, including the initialize handshake.
+        const mcpServer = createAppServer(baseUrl, trace);
+        const transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+
+        const send = transport.send.bind(transport);
+        transport.send = async (message, options) => {
+          trace.send(message);
+          try {
+            await send(message, options);
+            trace.mark("sdk_sent");
+          } catch (error) {
+            trace.fail("send", error);
+            throw error;
+          }
+        };
+        const previousError = mcpServer.server.onerror;
+        mcpServer.server.onerror = error => {
+          trace.fail("sdk", error);
+          previousError?.call(mcpServer.server, error);
+        };
+        shutdown = () => mcpServer.close();
+        await mcpServer.connect(transport);
+        trace.mark("sdk_dispatch");
+        await transport.handleRequest(req, res, parsedBody);
+      } else {
+        const onerror = (error: Error) => trace.fail("sdk", error);
+        const handler = createMcpHandler(() => createAppServer(baseUrl, trace), {
+          legacy: "reject", responseMode: "auto", maxRequestBodySize: MAX_REQUEST_SIZE_BYTES, onerror,
+        });
+        shutdown = () => handler.close();
+        const dispatch = toNodeHandler({
+          async fetch(request, options) {
+            const response = await handler.fetch(request, options);
+            if (response.headers.get("content-type")?.includes("application/json")) {
+              trace.send(await response.clone().json());
+            }
+            return response;
+          },
+        }, { onerror, maxRequestBodySize: MAX_REQUEST_SIZE_BYTES });
+        trace.mark("sdk_dispatch");
+        await dispatch(req, res, parsedBody);
+        trace.mark("sdk_sent");
+      }
       trace.mark("handler_done");
     } catch (error) {
       trace.fail("handler", error);

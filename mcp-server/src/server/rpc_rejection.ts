@@ -2,7 +2,7 @@ import type { ServerResponse } from "node:http";
 import {
   JSONRPCMessageSchema, JSONRPCRequestSchema, JSONRPCNotificationSchema,
   JSONRPCResultResponseSchema, JSONRPCErrorResponseSchema,
-} from "@modelcontextprotocol/sdk/types.js";
+} from "@modelcontextprotocol/core";
 
 export type RejectionDetails = Record<string, string | number>;
 const methods = new Set([
@@ -17,7 +17,9 @@ export function describeRpcMethod(body: unknown): string {
 }
 
 // These are server-defined messages, never arbitrary SDK exception text or error.data.
+const invalidBody = "Bad Request: the request body is not a valid JSON-RPC message";
 const fixedMessages = new Set([
+  invalidBody,
   "Request aborted", "Parse error", "Parse error: Invalid JSON", "Parse error: Invalid JSON-RPC message",
   "Invalid Request: Server already initialized", "Invalid Request: Only one initialization request is allowed",
   "Bad Request: Server not initialized", "Bad Request: Mcp-Session-Id header is required",
@@ -53,27 +55,52 @@ function schemaDetails(body: unknown): RejectionDetails {
   return details;
 }
 
-function describeRejection(response: Buffer, protocol: string, body: unknown): RejectionDetails {
+// v2 reports a stable validation cell to onerror before writing the RPC error.
+// Never copy the free-form suffix, headers, method arguments or error.data into logs.
+const validationCells = new Set([
+  "version-header-missing", "method-header-missing", "name-header-missing",
+  "name-header-invalid-encoding", "name-header-mismatch", "method-header-mismatch",
+  "header-body-version-mismatch", "initialize-with-modern-header", "envelope-invalid",
+  "modern-header-without-claim", "notification-envelope-invalid", "notification-header-body-version-mismatch",
+  "notification-method-header-mismatch", "empty-batch", "batch-with-modern-element",
+  "batch-with-invalid-element", "invalid-json-rpc-body",
+]);
+export function validationCell(error: Error): string | undefined {
+  const cell = /^Rejected inbound request \(([a-z-]+)\): /.exec(error.message)?.[1];
+  return cell && validationCells.has(cell) ? cell : undefined;
+}
+
+function describeRejection(response: Buffer, protocol: string, body: unknown, cell?: string): RejectionDetails {
   const error = JSON.parse(response.toString("utf8"))?.error;
   const message = typeof error?.message === "string" ? error.message : "";
   const details: RejectionDetails = {
     rpc_error_message: fixedMessages.has(message) ? message :
-      message.startsWith(unsupported) ? unsupported.slice(0,-1) : "unrecognized_error",
+      message.startsWith(unsupported) ? unsupported.slice(0,-1) :
+      error?.code === -32022 ? "Unsupported protocol version" : cell ?? "unrecognized_error",
     rpc_protocol: !protocol ? "absent" : /^\d{4}-\d{2}-\d{2}$/.test(protocol) ? protocol : "non_date",
   };
+  if (cell) details.rpc_validation_cell = cell;
+  const envelope = error?.data?.envelope;
+  if (cell && envelope) {
+    const keys = ["_meta", "io.modelcontextprotocol/protocolVersion", "io.modelcontextprotocol/clientInfo",
+      "io.modelcontextprotocol/clientCapabilities"];
+    const fields = Array.isArray(envelope.missing) ? envelope.missing : [envelope.key];
+    details.rpc_envelope_fields = fields.filter((key: unknown) => typeof key === "string" && keys.includes(key)).join(",");
+    if (envelope.problem === "missing" || Array.isArray(envelope.missing)) details.rpc_envelope_issue = "missing";
+  }
   if (Number.isSafeInteger(error?.code)) details.rpc_error_code = error.code;
   if (Array.isArray(body)) {
     details.rpc_batch_size = body.length;
     details.rpc_batch_methods = body.slice(0, 12).map(describeRpcMethod).join(",");
   }
-  if (message === "Parse error: Invalid JSON-RPC message") Object.assign(details, schemaDetails(body));
+  if (message === "Parse error: Invalid JSON-RPC message" || message === invalidBody || cell === "batch-with-invalid-element") Object.assign(details, schemaDetails(body));
   return details;
 }
 
 // The SDK can send an HTTP 400 without calling transport.send. Observe the actual
 // JSON-RPC reply, including responses split over several writes, before 'finish'.
 export function captureBadRequests(res: ServerResponse, protocol: string, body: () => unknown,
-  record: (details: RejectionDetails) => void) {
+  record: (details: RejectionDetails) => void, cell?: () => string | undefined) {
   const chunks: Buffer[] = [];
   let size = 0;
   const limit = 8192;
@@ -94,7 +121,7 @@ export function captureBadRequests(res: ServerResponse, protocol: string, body: 
       try {
         capture(args[0]);
         record(size > limit ? {rpc_error_message:"oversize_error"} :
-          describeRejection(Buffer.concat(chunks), protocol, body()));
+          describeRejection(Buffer.concat(chunks), protocol, body(), cell?.()));
       } catch {
         record({rpc_error_message:"unreadable_error"});
       }

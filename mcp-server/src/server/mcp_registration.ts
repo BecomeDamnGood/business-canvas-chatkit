@@ -1,5 +1,4 @@
-import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import { McpServer, ResourceTemplate, ProtocolError, ProtocolErrorCode } from "@modelcontextprotocol/server";
 
 import {
   MCP_TOOL_CONTRACT_FAMILY_VERSION,
@@ -171,7 +170,7 @@ function createAppServer(baseUrl: string, trace?: RequestTrace): McpServer {
     },
     async (uri, { release }) => {
       if (typeof release !== "string" || !/^[0-9]{1,9}$/.test(release)) {
-        throw new McpError(ErrorCode.InvalidParams, "Invalid widget version");
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, "Invalid widget version");
       }
       return readWidget(uri.toString(), `v${release}`);
     }
@@ -226,7 +225,9 @@ function createAppServer(baseUrl: string, trace?: RequestTrace): McpServer {
         contract: RUN_STEP_TOOL_CONTRACT_META,
       },
     },
-    async (args, extra) => {
+    async (args, context) => {
+      // v2 separates host metadata from the protocol envelope in both eras.
+      const extra = { _meta: context.mcpReq._meta, requestInfo: context.http?.req };
       const normalizedStepId = normalizeStepId(args.current_step_id ?? "");
       const isFirstStart = isFirstStartStep(
         normalizedStepId,

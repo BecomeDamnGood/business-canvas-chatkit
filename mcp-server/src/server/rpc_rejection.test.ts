@@ -21,15 +21,15 @@ test("the actual MCP HTTP 400 reply distinguishes SDK errors, without request te
   const ping = {jsonrpc:"2.0",id:1,method:"ping"};
   const init = {jsonrpc:"2.0",id:2,method:"initialize",params:{protocolVersion:"2025-11-25",
     capabilities:{},clientInfo:{name:"PRIVATE",version:"1"}}};
-  const cases: [unknown,string,number,string][] = [
-    [ping,"2099-12-01",-32000,"Bad Request: Unsupported protocol version"],
-    [ping,"PRIVATE",-32000,"Bad Request: Unsupported protocol version"],
-    [{...ping,PRIVATE:"PRIVATE"},"",-32700,"Parse error: Invalid JSON-RPC message"],
-    [{...ping,method:123,params:"PRIVATE"},"",-32700,"Parse error: Invalid JSON-RPC message"],
+  const cases: [unknown,string,number,string,string?][] = [
+    [ping,"2099-12-01",-32602,"Invalid params: the MCP-Protocol-Version header","modern-header-without-claim"],
+    [ping,"PRIVATE",-32602,"Invalid params: the MCP-Protocol-Version header","modern-header-without-claim"],
+    [{...ping,PRIVATE:"PRIVATE"},"",-32600,"Bad Request: the request body is not a valid JSON-RPC message"],
+    [{...ping,method:123,params:"PRIVATE"},"",-32600,"Bad Request: the request body is not a valid JSON-RPC message"],
     [[init,ping],"",-32600,"Invalid Request: Only one initialization request is allowed"],
     ["{PRIVATE","",-32700,"Parse error: Invalid JSON"],
   ];
-  for (const [body,version,code,message] of cases) {
+  for (const [body,version,code,message,loggedMessage = message] of cases) {
     events.length=0;
     const r: Response = await fetch("http://127.0.0.1:"+address.port+"/mcp",{method:"POST",
       body:typeof body === "string" ? body : JSON.stringify(body),
@@ -41,7 +41,7 @@ test("the actual MCP HTTP 400 reply distinguishes SDK errors, without request te
     assert.ok(json.error.message.startsWith(message));
     const row=events.find(e=>e.event==="mcp_response_finished")!;
     assert.equal(row.rpc_error_code,json.error.code);
-    assert.equal(row.rpc_error_message,message);
+    assert.equal(row.rpc_error_message,loggedMessage);
     if(version) assert.equal(row.rpc_protocol,version==="PRIVATE"?"non_date":version);
     if(Array.isArray(body)) assert.equal(row.rpc_batch_methods,"initialize,ping");
     if(typeof body==="object" && body && "PRIVATE" in body) assert.equal(row.rpc_unexpected_fields,"other");
@@ -49,6 +49,12 @@ test("the actual MCP HTTP 400 reply distinguishes SDK errors, without request te
     const report=timelines([{...row,http_status:"400"}]);
     assert.equal(report.length,1);
     assert.equal(report[0].linked,false);
+    if (loggedMessage === "modern-header-without-claim") {
+      const diagnostic: Record<string, unknown> = report[0].events[0];
+      assert.equal(diagnostic.rpc_validation_cell, loggedMessage);
+      assert.equal(diagnostic.rpc_envelope_fields, "_meta");
+      assert.equal(diagnostic.rpc_envelope_issue, "missing");
+    }
     assert.ok(!JSON.stringify(events).includes("PRIVATE"));
   }
 });

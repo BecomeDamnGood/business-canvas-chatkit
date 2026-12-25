@@ -16,6 +16,7 @@ const diagnosticFields = [
   "store_state","stored","stored_seq","updated_at_ms","expires_at_s","session_age_ms","ttl_ms",
   "rpc_method","rpc_result","stage","stage_ms","request_ms","completed_ms","timed_out","timeout_ms",
   "rpc_error_code","rpc_error_message","rpc_protocol","rpc_batch_size","rpc_batch_methods",
+  "rpc_validation_cell","rpc_envelope_fields","rpc_envelope_issue",
   "rpc_invalid_index","rpc_schema_issues","rpc_unexpected_fields","rpc_shape",
   "http_status","headers_sent","writable_ended","finished","destroyed","failure_source","failure_stage","failure_class",
 ];
