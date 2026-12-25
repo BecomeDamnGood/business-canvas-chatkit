@@ -614,6 +614,7 @@ export function renderReportsDashboardHtml(params: {
           base: "Sessions with server response", observed: "Widget data received", noClientData: "No widget data",
           rendered: "Widget rendered", visible: "Card intersected viewport",
           startVisible: "Start at least 50% in view", startEnabled: "Start enabled in view",
+          phase_business_name: "Business name", phase_ready: "Ready", readyDispatch: "Ready action sent",
           startBelow: "Start below widget viewport at render", belowNotSeen: "Start below viewport, no visibility logged",
           outcomesInView: "Deliverables in view", timeInView: "Time estimate in view", invalidScore: "Score outside valid range",
           chooseForMe: "Asked to pick a suggestion", askedHelp: "Requested explanation", finishLater: "Selected finish later",
@@ -637,7 +638,7 @@ export function renderReportsDashboardHtml(params: {
           const panel = document.createElement("article");
           panel.className = "panel";
           const title = document.createElement("h2");
-          title.textContent = section.screen === "welcome" ? "Welcome screen" : "Dream";
+          title.textContent = section.screen === "welcome" ? "Welcome screen" : section.screen === "validation" ? "Validation" : "Dream";
           const description = document.createElement("p");
           const base = section.counts.find(row => row.field === "base");
           description.textContent = base.all === 0 ? "No instrumented server responses in this period." :
@@ -651,6 +652,7 @@ export function renderReportsDashboardHtml(params: {
           const body = table.createTBody();
           const fields = section.screen === "welcome"
             ? ["outcomesInView","timeInView","missingStart","startBelow","belowNotSeen","startVisible","startEnabled","startClick","startDispatch","startReceived","visibleNoClick","clickNoDispatch","dispatchNoResponse"]
+            : section.screen === "validation" ? ["phase_business_name","input","drafted","submitted","draftNoSubmit","phase_ready","readyDispatch"]
             : ["phase_intro","phase_direction","phase_explanation","phase_suggestions","phase_collect","phase_compare","phase_scoring","phase_refine","phase_other","askedHelp","chooseForMe","finishLater","input","drafted","submitted","draftNoSubmit","scoring","invalidScore","scored","partialScoring"];
           for (const field of ["base","observed","noClientData","rendered","visible", ...fields,
             "disabled","blocked","rejected","failure","uiError","observerMissing","skipped","rateLimit","timeOut","slow","video","videoEnded","mediaError","hidden","feedback",

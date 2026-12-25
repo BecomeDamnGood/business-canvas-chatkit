@@ -1,6 +1,6 @@
 import { reasons, phases } from "../shared/widget_observation.js";
 
-const screens = ["welcome", "dream"] as const;
+const screens = ["welcome", "dream", "validation"] as const;
 const metrics = {
   observed: "ispresent(signal)",
   rendered: 'signal="rendered"',
@@ -37,6 +37,11 @@ const details = {
     startDispatch: 'signal="dispatch" and action="ACTION_START"',
     startReceived: 'signal="received" and action="ACTION_START"',
   },
+  validation: {
+    phase_business_name: 'signal="rendered" and phase="business_name"',
+    phase_ready: 'signal="rendered" and phase="ready"',
+    readyDispatch: 'signal="dispatch" and action="ACTION_STEP0_READY_START"',
+  },
   dream: {
     invalidScore: 'signal="score_invalid"',
     chooseForMe: 'signal="dispatch" and action="ACTION_DREAM_SUGGESTIONS_PICK_ONE"',
@@ -49,26 +54,32 @@ const details = {
   },
 };
 
+// Short aliases keep the three-screen query within the 10,000 character Insights limit.
+const alias = {welcome: "w", validation: "v", dream: "d"} as const;
+
 // One row per session, not per event. Avoid truncating a window with >10,000 observations.
 export function observationQuery() {
   const fields = [
     'max(if(observation_screen="welcome",1,0)) as welcome_base',
+    'max(if(observation_screen="validation",1,0)) as validation_base',
+    'max(if(event="run_step_response" and ui_view_mode="interactive" and step_id in ["dream","purpose","bigwhy","role","entity","strategy","targetgroup","productsservices","rulesofthegame","presentation"],1,0)) as validation_further',
     'max(if(observation_screen="dream",1,0)) as dream_base',
     'max(if(event="run_step_response" and ui_view_mode="interactive",1,0)) as welcome_further',
     'max(if(event="run_step_response" and ui_view_mode="interactive" and step_id in ["purpose","bigwhy","role","entity","strategy","targetgroup","productsservices","rulesofthegame","presentation"],1,0)) as dream_further',
   ];
   for (const screen of screens) {
+    const code = alias[screen];
     for (const [field, condition] of Object.entries({...metrics, ...details[screen]})) {
-      fields.push(`max(if(screen="${screen}" and (${condition}),1,0)) as ${screen}_${field}`);
+      fields.push(`max(if(s="${code}" and (${condition}),1,0)) as ${code}_${field}`);
     }
   }
-  return 'filter event in ["widget_observation","run_step_response"] and ispresent(session_id) and session_id!=""\n| stats ' +
-    fields.join(",\n") + " by session_id";
+  return 'filter event in ["widget_observation","run_step_response"] and ispresent(session_id) and session_id!=""\n| fields substr(screen,0,1) as s\n| stats ' +
+    fields.join(",") + " by session_id";
 }
 
 export function summarizeObservations(rows: Record<string, string>[]) {
   return screens.map(screen => {
-    const has = (row: Record<string,string>, field: string) => row[screen + "_" + field] === "1";
+    const has = (row: Record<string,string>, field: string) => (row[screen + "_" + field] ?? row[alias[screen] + "_" + field]) === "1";
     const cohort = rows.filter(row => has(row, "base"));
     const stalled = cohort.filter(row => !has(row, "further"));
     const missing = (row: Record<string,string>) => !has(row, "observed");
@@ -86,7 +97,7 @@ export function summarizeObservations(rows: Record<string, string>[]) {
       flags.dispatchNoResponse = r => has(r,"startDispatch") && !has(r,"startReceived");
     } else {
       flags.draftNoSubmit = r => has(r,"drafted") && !has(r,"submitted");
-      flags.partialScoring = r => has(r,"scoring") && !has(r,"scored");
+      if (screen === "dream") flags.partialScoring = r => has(r,"scoring") && !has(r,"scored");
     }
     return { screen, counts: Object.entries(flags).map(([field, match]) => ({
       field, all: cohort.filter(match).length, withoutLaterStep: stalled.filter(match).length,

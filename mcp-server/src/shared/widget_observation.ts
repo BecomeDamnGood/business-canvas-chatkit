@@ -38,7 +38,19 @@ export type Phase = typeof phases[number];
 export type Signal = typeof signals[number];
 export type Reason = typeof reasons[number];
 export type Screen = "welcome" | "validation" | "dream";
-export type Observation = {
+export const errorClasses = ["TypeError", "RangeError", "SyntaxError", "ReferenceError", "Error", "AbortError",
+  "TimeoutError", "SecurityError", "InvalidStateError", "NetworkError", "QuotaExceededError", "other"] as const;
+export const errorKinds = ["null_access", "not_function", "not_defined", "resize_loop", "network",
+  "timeout", "aborted", "script_error", "other"] as const;
+export type Fault = {
+  error_class?: typeof errorClasses[number];
+  error_kind?: typeof errorKinds[number];
+  source_kind?: "document" | "other" | "unknown";
+  source_line?: number;
+  source_column?: number;
+  frames?: string;
+};
+export type Observation = Fault & {
   screen: Screen;
   phase: Phase;
   signal: Signal;

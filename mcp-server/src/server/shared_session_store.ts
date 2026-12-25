@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { DescribeTableCommand, DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import {
   DeleteCommand,
@@ -206,8 +207,16 @@ export async function releaseSharedAction(params: {
   }
 }
 
+export function sessionRef(id: string) {
+  return createHash("sha256").update(id).digest("hex").slice(0, 24);
+}
+
 export async function readSharedSession(sessionId: string): Promise<SharedSessionSnapshot | null> {
-  if (!sessionId) return null;
+  return (await lookupSharedSession(sessionId)).snapshot;
+}
+
+export async function lookupSharedSession(sessionId: string) {
+  if (!sessionId) return inspectSessionItem(sessionId);
   const pk = sessionKey(sessionId);
   const item = useMemoryStore
     ? memoryStore.get(pk)
@@ -216,10 +225,20 @@ export async function readSharedSession(sessionId: string): Promise<SharedSessio
         Key: { pk },
         ConsistentRead: true,
       }))).Item;
-  if (!item) return null;
+  return inspectSessionItem(sessionId, item);
+}
+
+export function inspectSessionItem(sessionId: string, item?: MemoryEntry) {
+  if (!item) return { snapshot: null, store: { store_state: "row_missing" } };
   const lastWidgetResult = parseJsonRecord(item.result_json);
-  if (!lastWidgetResult) return null;
-  return {
+  const store = {
+    store_state: lastWidgetResult ? "available" : item.result_json == null ? "result_missing" : "result_invalid",
+    stored_seq: Number(item.response_seq) || 0,
+    updated_at_ms: Number(item.updated_at_ms) || 0,
+    expires_at_s: Number(item.expires_at) || 0,
+  };
+  if (!lastWidgetResult) return { snapshot: null, store };
+  const snapshot: SharedSessionSnapshot = {
     sessionId,
     hostWidgetSessionId: safeString(item.host_widget_session_id),
     epoch: Number(item.epoch) || 0,
@@ -227,6 +246,7 @@ export async function readSharedSession(sessionId: string): Promise<SharedSessio
     updatedAtMs: Number(item.updated_at_ms) || 0,
     lastWidgetResult,
   };
+  return { snapshot, store };
 }
 
 export async function nextSharedResponseSeq(sessionId: string, nowMs: number): Promise<number> {
@@ -258,7 +278,7 @@ export async function nextSharedResponseSeq(sessionId: string, nowMs: number): P
   return Number(response.Attributes?.response_seq) || 1;
 }
 
-export async function writeSharedSession(snapshot: SharedSessionSnapshot): Promise<void> {
+export async function writeSharedSession(snapshot: SharedSessionSnapshot): Promise<boolean> {
   const pk = sessionKey(snapshot.sessionId);
   const values = {
     ":type": "session",
@@ -273,7 +293,7 @@ export async function writeSharedSession(snapshot: SharedSessionSnapshot): Promi
     const existing = memoryStore.get(pk);
     const existingEpoch = Number(existing?.epoch) || 0;
     const existingSeq = Number(existing?.response_seq) || 0;
-    if (existing && (existingEpoch > snapshot.epoch || existingSeq > snapshot.lastResponseSeq)) return;
+    if (existing && (existingEpoch > snapshot.epoch || existingSeq > snapshot.lastResponseSeq)) return false;
     memoryStore.set(pk, {
       pk,
       record_type: "session",
@@ -284,7 +304,7 @@ export async function writeSharedSession(snapshot: SharedSessionSnapshot): Promi
       expires_at: values[":expires"],
       result_json: values[":result"],
     });
-    return;
+    return true;
   }
   try {
     await client().send(new UpdateCommand({
@@ -296,8 +316,10 @@ export async function writeSharedSession(snapshot: SharedSessionSnapshot): Promi
         "attribute_not_exists(pk) OR attribute_not_exists(epoch) OR epoch < :epoch OR (epoch = :epoch AND response_seq <= :seq)",
       ExpressionAttributeValues: values,
     }));
+    return true;
   } catch (error) {
     if (!isConditionalFailure(error)) throw error;
+    return false;
   }
 }
 

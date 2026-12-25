@@ -2586,7 +2586,7 @@ export function render(overrideToolOutput?: unknown): void {
     { state: latestInteractiveState, lang };
 
   const codes = structuredActions.map(action => action.actionCode);
-  const phase = current === "step_0" ? ((uiView.interaction_state || state.step0_interaction_state) === "step0_ready" ? "ready" : "business_name")
+  const phase = current === "step_0" ? ((uiView.interaction_state || state.step0_interaction_state) === "step0_ready" || codes.includes("ACTION_STEP0_READY_START") ? "ready" : "business_name")
     : compareActive ? "compare" : dreamBuilderPhase || (
       isViewModeDreamBuilderCollect ? "collect" : isViewModeDreamBuilderRefine ? "refine"
       : isDreamDirectionView ? "direction"

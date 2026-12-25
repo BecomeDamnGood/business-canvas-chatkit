@@ -9,11 +9,12 @@ import { VIEW_CONTRACT_VERSION } from "../core/bootstrap_runtime.js";
 import { safeString } from "../server_safe_string.js";
 
 import {
+  BOOTSTRAP_SESSION_REGISTRY_TTL_MS, VERSION,
   BOOTSTRAP_SESSION_ID_PREFIX,
   parsePositiveInt,
 } from "./server_config.js";
 import {
-  nextSharedResponseSeq,
+  sessionRef, nextSharedResponseSeq,
   readSharedSession,
   sharedStoreBackend,
   writeSharedSession,
@@ -225,7 +226,7 @@ async function registerBootstrapSnapshot(params: {
 }): Promise<void> {
   const ordering = readBootstrapOrdering(params.result);
   if (!ordering.sessionId || ordering.epoch <= 0 || ordering.responseSeq <= 0) return;
-  await writeSharedSession({
+  const stored = await writeSharedSession({
     sessionId: ordering.sessionId,
     hostWidgetSessionId: ordering.hostWidgetSessionId,
     epoch: ordering.epoch,
@@ -233,6 +234,11 @@ async function registerBootstrapSnapshot(params: {
     updatedAtMs: params.nowMs,
     lastWidgetResult: JSON.parse(JSON.stringify(params.result)) as Record<string, unknown>,
   });
+  if (process.env.WIDGET_DIAGNOSTICS !== "0") console.info(JSON.stringify({
+    event: "session_snapshot_write", version: VERSION, session_ref: sessionRef(ordering.sessionId),
+    response_seq: ordering.responseSeq, stored, updated_at_ms: params.nowMs,
+    expires_at_s: Math.floor((params.nowMs + BOOTSTRAP_SESSION_REGISTRY_TTL_MS) / 1000),
+  }));
 }
 
 async function isStaleBootstrapPayload(params: {

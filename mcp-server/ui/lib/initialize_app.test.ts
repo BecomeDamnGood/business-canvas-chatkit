@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  callRunStep,
   handleBridgeResponse,
   initializeAppBridge,
   isTrustedBridgeMessageEvent,
@@ -42,4 +43,9 @@ test("the embedded view initiates MCP Apps and confirms a matching host response
   assert.equal(deliver(parent, origin), false);
   assert.deepEqual(sent.map(s => s.method), ["ui/initialize", "ui/notifications/initialized"]);
   assert.equal(sent[1].id, undefined);
+  // A bridge-only host has no window.openai object. Even the initial
+  // empty invocation checks toolOutput before it decides to skip dispatch.
+  assert.equal(globals.openai, undefined);
+  await assert.doesNotReject(callRunStep(""));
+  assert.equal(sent.length, 2);
 });

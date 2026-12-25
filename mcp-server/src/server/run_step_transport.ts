@@ -1,3 +1,5 @@
+import type { RequestTrace } from "./request_trace.js";
+import { sessionRef } from "./shared_session_store.js";
 import { emitUsageAnalyticsEvents } from "../handlers/run_step_response.js";
 import { actionReference } from "../shared/widget_observation.js";
 import { readFileSync } from "node:fs";
@@ -131,6 +133,7 @@ function logActionLivenessDispatch(params: {
     {
       action_code: context.action,
       client_action_id: context.clientActionId,
+      action_ref: actionReference(context.clientActionId, context.action),
       dispatch_count: 1,
       bootstrap_session_id: incomingOrdering.sessionId || context.normalizedBootstrapSessionId,
       bootstrap_epoch: incomingOrdering.epoch || context.normalizedBootstrapEpoch,
@@ -193,13 +196,15 @@ function logActionLivenessOutcome(params: {
 }
 
 /** Shared run_step logic for MCP tool and POST /run_step (local testing). */
-async function runStepHandler(args: RunStepHandlerArgs): Promise<{ structuredContent: Record<string, unknown>; meta?: Record<string, unknown> }> {
+async function runStepHandler(args: RunStepHandlerArgs, trace?: RequestTrace): Promise<{ structuredContent: Record<string, unknown>; meta?: Record<string, unknown> }> {
   const context = buildRunStepContext(args);
   let incomingOrdering = readIncomingOrdering(context.stateForTool);
   const idempotencyTracker = createIdempotencyTracker(context);
   const nowMs = Date.now();
   logActionLivenessDispatch({ context, incomingOrdering });
 
+  trace?.bind(incomingOrdering.sessionId || context.normalizedBootstrapSessionId);
+  trace?.mark("idempotency_check");
   const idempotencyPreflight = await preflightIdempotency({
     context,
     incomingOrdering,
@@ -253,6 +258,7 @@ async function runStepHandler(args: RunStepHandlerArgs): Promise<{ structuredCon
     return enriched;
   }
 
+  trace?.mark("stale_check");
   const stalePreflight = await preflightStalePayload({
     context,
     incomingOrdering,
@@ -319,7 +325,9 @@ async function runStepHandler(args: RunStepHandlerArgs): Promise<{ structuredCon
   const staleRebaseReasonCode = stalePreflight.staleRebaseReasonCode;
 
   try {
+    trace?.mark("load_step");
     const runStepTool = await getRunStep();
+    trace?.mark("run_step");
     const result = await runStepTool({
       user_message: context.userMessage,
       input_mode: args.input_mode,
@@ -337,7 +345,10 @@ async function runStepHandler(args: RunStepHandlerArgs): Promise<{ structuredCon
         : {};
     delete resultStateRaw.__client_action_id;
     const sessionId = safeString(resultStateRaw.bootstrap_session_id || incomingOrdering.sessionId);
+    trace?.bind(sessionId);
+    trace?.mark("allocate_sequence");
     const responseSeq = await nextBootstrapResponseSeq(sessionId);
+    trace?.mark("build_result");
     const epoch = parsePositiveInt(resultStateRaw.bootstrap_epoch || incomingOrdering.epoch);
 
     let resultForClient = attachBootstrapDiagnostics({
@@ -420,8 +431,15 @@ async function runStepHandler(args: RunStepHandlerArgs): Promise<{ structuredCon
         ui_view_mode: safeString(resultUiView.mode ?? ""),
         server_duration_ms: Date.now() - nowMs,
         response_seq: responseSeq,
+        session_ref: sessionId ? sessionRef(sessionId) : undefined,
+        ...(process.env.WIDGET_DIAGNOSTICS !== "0" && resultState.current_step === "step_0" ? {
+          validation_state: ["step0_editing","step0_ready"].find(v => v === resultUiView.interaction_state) ?? "other",
+          validation_final_present: typeof resultState.step_0_final === "string" && resultState.step_0_final.trim() !== "",
+          validation_input_present: typeof resultState.normalized_user_input === "string" && resultState.normalized_user_input.trim() !== "",
+        } : {}),
         observation_screen: process.env.WIDGET_DIAGNOSTICS === "0" ? "" :
           resultState.current_step === "step_0" && resultUiView.mode === "prestart" ? "welcome" :
+          resultState.current_step === "step_0" && resultUiView.mode === "interactive" ? "validation" :
           resultState.current_step === "dream" && resultUiView.mode === "interactive" ? "dream" : "",
         ui_action_start_present: safeString(resultState.ui_action_start ?? "") === "ACTION_START",
         host_widget_session_id_present: context.hostWidgetSessionId ? "true" : "false",
@@ -457,12 +475,14 @@ async function runStepHandler(args: RunStepHandlerArgs): Promise<{ structuredCon
       result: buildStructuredContentResult(resultForClient),
     };
 
+    trace?.mark("write_snapshot");
     await registerBootstrapSnapshot({
       result: resultForClient,
       nowMs: Date.now(),
     });
 
     if (idempotencyTracker) {
+      trace?.mark("complete_action");
       await markIdempotencyCompleted({
         registryKey: idempotencyTracker.registryKey,
         scopeKey: idempotencyTracker.scopeKey,
@@ -480,6 +500,8 @@ async function runStepHandler(args: RunStepHandlerArgs): Promise<{ structuredCon
       },
     };
   } catch (error: unknown) {
+    trace?.fail("step", error);
+    trace?.mark("fallback");
     const err = error as Record<string, unknown>;
     const debugState = context.stateForTool as { debug?: { enable?: unknown } };
     const debugEnabled =
@@ -605,12 +627,14 @@ async function runStepHandler(args: RunStepHandlerArgs): Promise<{ structuredCon
       liveness: fallbackLiveness,
     });
 
+    trace?.mark("write_snapshot");
     await registerBootstrapSnapshot({
       result: fallbackResult,
       nowMs: Date.now(),
     });
 
     if (idempotencyTracker) {
+      trace?.mark("complete_action");
       await markIdempotencyCompleted({
         registryKey: idempotencyTracker.registryKey,
         scopeKey: idempotencyTracker.scopeKey,

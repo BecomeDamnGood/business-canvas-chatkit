@@ -51,6 +51,7 @@ import {
 import { summarizeBootstrapSessions } from "./ordering_parity.js";
 import { summarizeIdempotencyRegistry } from "./idempotency_registry.js";
 import { assertSharedStoreReady } from "./shared_session_store.js";
+import { RequestTrace } from "./request_trace.js";
 import { createAppServer } from "./mcp_registration.js";
 import { loadReportsPayload, resolveReportsDateRange } from "./reports_analytics.js";
 import { renderReportsDashboardHtml } from "./reports_dashboard.js";
@@ -615,8 +616,26 @@ const httpServer = async (req: any, res: any) => {
     }
 
     const baseUrl = resolveBaseUrl(req);
-    const mcpServer = createAppServer(baseUrl);
+    const trace = new RequestTrace(correlationId, traceId, res);
+    const mcpServer = createAppServer(baseUrl, trace);
     const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
+
+    const send = transport.send.bind(transport);
+    transport.send = async (message, options) => {
+      trace.send(message);
+      try {
+        await send(message, options);
+        trace.mark("sdk_sent");
+      } catch (error) {
+        trace.fail("send", error);
+        throw error;
+      }
+    };
+    const previousError = mcpServer.server.onerror;
+    mcpServer.server.onerror = error => {
+      trace.fail("sdk", error);
+      previousError?.call(mcpServer.server, error);
+    };
 
     res.on("close", () => {
       transport.close();
@@ -741,22 +760,9 @@ const httpServer = async (req: any, res: any) => {
         }
       }
 
+      trace.method(parsedBody);
       timeout = setTimeout(() => {
-        logStructuredEvent(
-          "warn",
-          "mcp_request_timeout",
-          {
-            correlation_id: correlationId,
-            trace_id: traceId,
-            session_id: "",
-            step_id: "",
-            contract_id: "",
-          },
-          {
-            method: req.method,
-            timeout_ms: REQUEST_TIMEOUT_MS,
-          }
-        );
+        trace.timeout(REQUEST_TIMEOUT_MS, req.method);
         if (!res.headersSent) {
           const errPayload = jsonRpcErrorResponse(408, "Request timeout", {
             error_code: "timeout",
@@ -786,12 +792,17 @@ const httpServer = async (req: any, res: any) => {
             delay_ms: MCP_SIMULATED_HANDLE_DELAY_MS,
           }
         );
+        trace.mark("simulated_delay");
         await delay(MCP_SIMULATED_HANDLE_DELAY_MS);
       }
 
+      trace.mark("connect");
       await mcpServer.connect(transport);
+      trace.mark("sdk_dispatch");
       await transport.handleRequest(req, res, parsedBody);
+      trace.mark("handler_done");
     } catch (error) {
+      trace.fail("handler", error);
       logStructuredEvent(
         "error",
         "mcp_request_error",

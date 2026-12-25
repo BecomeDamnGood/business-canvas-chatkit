@@ -2616,7 +2616,7 @@ export async function callRunStep(
   }
 
   const hasToolOutput =
-    Boolean((o as { toolOutput?: unknown }).toolOutput) ||
+    Boolean((o as { toolOutput?: unknown } | null | undefined)?.toolOutput) ||
     Boolean(getLastToolOutput() && Object.keys(getLastToolOutput()).length);
   const persistedStarted = String((widgetState().started || "")).toLowerCase() === "true";
   const isBootstrapPollCall =
@@ -2718,7 +2718,7 @@ export async function callRunStep(
   const timeoutMs = RUN_STEP_TIMEOUT_MS;
   timeoutId = setTimeout(() => {
     didTimeout = true;
-    observe("timeout");
+    observe("timeout", "timeout", requestTransport, clientActionId);
     if (debugCalls) {
       console.log("[ui_run_step_timeout]", {
         request_id: requestId,
@@ -2960,7 +2960,7 @@ export async function callRunStep(
       return;
     }
     if (isStartAction && transportError) {
-      observe("call_failed");
+      observe("call_failed", undefined, requestTransport, clientActionId, e);
       console.log("[ui_start_dispatch_failed]", {
         reason: "transport_error",
         message: msg,
@@ -2976,7 +2976,7 @@ export async function callRunStep(
       msg.toLowerCase().includes("timeout") ||
       (e && (e as Error).name === "AbortError") ||
       (e && (e as { type?: string }).type === "timeout");
-    observe(isTimeout ? "timeout" : "call_failed");
+    observe(isTimeout ? "timeout" : "call_failed", undefined, requestTransport, clientActionId, e);
     if (isTimeout || didTimeout) {
       if (debugCalls) {
         console.log("[ui_run_step_timeout_error]", {

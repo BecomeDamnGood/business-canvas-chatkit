@@ -12,5 +12,5 @@ async function read(start, until) {
   return [...await read(start, middle), ...await read(middle + 1, until)];
 }
 const result = timelines(await read(end - hours * 3600, end));
-console.error(result.length + " sessions with instrumented responses or widget observations in " + hours + " hours.");
+console.error(result.length + " timelines including unlinked diagnostics in " + hours + " hours.");
 for (const session of result) console.log(JSON.stringify(session));

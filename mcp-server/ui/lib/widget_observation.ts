@@ -1,9 +1,9 @@
 import {
-  actions, actionReference, outcomes, type Signal, type Screen, type Observation, type Phase,
+  errorClasses, type Fault, actions, actionReference, outcomes, type Signal, type Screen, type Observation, type Phase,
 } from "../../src/shared/widget_observation.js";
 import { observationLabels } from "./observation_copy.js";
 
-type Details = Partial<Pick<Observation, "action" | "action_ref" | "target" | "attempt" | "outcome" | "duration_ms" |
+type Details = Fault & Partial<Pick<Observation, "action" | "action_ref" | "target" | "attempt" | "outcome" | "duration_ms" |
   "transport" | "reason" | "statements" | "scores_total" | "scores_filled" | "video_seconds" | "media_error" | "viewport">>;
 type View = {
   session: string; seq: number; screen: Screen; phase: Phase; started: number;
@@ -35,6 +35,34 @@ export function observationEndpoint(service: string): URL | undefined {
   } catch { /* Missing or unexpanded server configuration. */ }
 }
 
+// Never include messages, identifiers, URL paths or raw stacks in a measurement.
+export function describeFault(error: unknown, event?: ErrorEvent): Fault {
+  try {
+    const err = error as Error | undefined;
+    const message = String(err?.message || event?.message || (typeof error === "string" ? error : "")).slice(0, 512);
+    const coordinate = (n?: number) => n && Number.isInteger(n) && n > 0 && n <= 9999999 ? n : undefined;
+    const frames = String(err?.stack || "").slice(0, 8192).split("\n")
+      .filter(line => /^\s*at |^[^\s@]*@/.test(line))
+      .map(line => /:(\d{1,7}):(\d{1,7})\)?$/.exec(line))
+      .filter(match => match != null).slice(0, 5).map(match => match![1] + ":" + match![2]).join(",");
+    return {
+      error_class: errorClasses.find(c => c === err?.name) ?? "other",
+      error_kind: /ResizeObserver loop/i.test(message) ? "resize_loop"
+        : /cannot (read|set) propert|is (null|undefined)/i.test(message) ? "null_access"
+        : /not a function/i.test(message) ? "not_function"
+        : /not defined/i.test(message) ? "not_defined"
+        : /failed to fetch|networkerror|load failed/i.test(message) ? "network"
+        : /timed? ?out/i.test(message) || err?.name === "TimeoutError" ? "timeout"
+        : err?.name === "AbortError" ? "aborted" : /script error/i.test(message) ? "script_error" : "other",
+      source_kind: !event?.filename ? "unknown" : event.filename === document.URL ? "document" : "other",
+      source_line: coordinate(event?.lineno), source_column: coordinate(event?.colno),
+      frames: frames || undefined,
+    };
+  } catch { return {error_class: "other", error_kind: "other"}; }
+}
+
+let failedDelivery: { session: string; first: number; last: number; status: number } | undefined;
+
 async function deliver(session: string, observations: Observation[]): Promise<boolean> {
   if (!enabled || !observations.length) return false;
   try {
@@ -45,17 +73,29 @@ async function deliver(session: string, observations: Observation[]): Promise<bo
       return false;
     }
     const base_matches = observationEndpoint(document.baseURI)?.origin === endpoint.origin;
+    const version = document.documentElement.dataset.uiVersion ?? "";
+    const widget_version = /^v[0-9]{1,9}$/.test(version) ? version : undefined;
+    const previous = failedDelivery;
+    const previous_failure = previous?.session === session
+      ? {first: previous.first, last: previous.last, status: previous.status} : undefined;
     const response = await fetch(endpoint.href, {
       method: "POST", credentials: "omit", referrerPolicy: "no-referrer", redirect: "error",
-      keepalive: observations.some(e => e.signal === "pagehide" || e.signal === "hidden"),
+      keepalive: observations.some(e => ["pagehide","hidden","runtime_error","unhandled_rejection"].includes(e.signal)),
       headers: { "Content-Type": "text/plain;charset=UTF-8" },
-      body: JSON.stringify({ session_id: session, instance, observations, base_matches }),
+      body: JSON.stringify({ session_id: session, instance, observations, base_matches, widget_version, previous_failure }),
     });
-    if (response.status !== 204) console.warn("[widget_observations] HTTP " + response.status);
-    return response.status === 204;
-  } catch {
-    console.warn("[widget_observations] delivery failed");
-    return false;
+    if (response.status === 204) {
+      if (previous_failure && failedDelivery === previous) failedDelivery = undefined;
+      return true;
+    }
+    rememberFailure(response.status);
+  } catch { rememberFailure(0); }
+  return false;
+
+  function rememberFailure(status: number) {
+    if (!enabled || current?.session !== session) return;
+    failedDelivery = {session, first: observations[0].ordinal, last: observations[observations.length - 1].ordinal, status};
+    console.warn("[widget_observations] delivery failed", status);
   }
 }
 
@@ -82,7 +122,7 @@ function record(view: View | undefined, signal: Signal, details: Details = {}) {
   if (pendingSession !== view.session) flush();
   pendingSession = view.session;
   pending.push(sample(view, signal, details));
-  if (pending.length === 16 || signal === "hidden" || signal === "pagehide") flush();
+  if (pending.length === 12 || ["hidden","pagehide","runtime_error","unhandled_rejection","call_failed","timeout"].includes(signal)) flush();
   else if (!timer) timer = setTimeout(flush, 150);
 }
 
@@ -97,10 +137,10 @@ export function observeAttempt(message: string, background: boolean) {
   const id = view ? ++attempt : 0;
   const action = actionFor(message);
   let ref: number | undefined;
-  return (signal: Signal, outcome?: string, transport?: Observation["transport"], idForMatch?: string) => {
+  return (signal: Signal, outcome?: string, transport?: Observation["transport"], idForMatch?: string, error?: unknown) => {
     if (!view) return;
     if (idForMatch) ref = actionReference(idForMatch, action);
-    record(view, signal, { action, action_ref: ref, attempt: id, duration_ms: clampMs(performance.now() - started),
+    record(view, signal, { ...(error !== undefined ? describeFault(error) : {}), action, action_ref: ref, attempt: id, duration_ms: clampMs(performance.now() - started),
       ...(outcome ? { outcome: outcomeFor(outcome) } : {}), ...(transport ? { transport } : {}) });
   };
 }
@@ -192,8 +232,8 @@ function watch(view: View) {
     record(view, document.visibilityState === "visible" ? "resumed" : "hidden");
   }, {signal});
   window.addEventListener("pagehide", () => record(view, "pagehide"), {signal});
-  window.addEventListener("error", event => { if (event instanceof ErrorEvent) once("runtime_error"); }, {signal});
-  window.addEventListener("unhandledrejection", () => once("unhandled_rejection"), {signal});
+  window.addEventListener("error", event => { if (event instanceof ErrorEvent) record(view, "runtime_error", describeFault(event.error, event)); }, {signal});
+  window.addEventListener("unhandledrejection", event => record(view, "unhandled_rejection", describeFault(event.reason)), {signal});
   for (const name of ["pointerdown", "click"]) {
     document.addEventListener(name, event => {
       const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>(".card button") : null;
@@ -271,6 +311,7 @@ function controls(root: HTMLElement, view: View, lang: string) {
     panel.hidden = !enabled;
     if (!enabled) {
       pending = [];
+      failedDelivery = undefined;
       view.cleanup.abort();
     }
     try { sessionStorage.setItem(preference, enabled ? "0" : "1"); } catch { /* opaque sandbox */ }

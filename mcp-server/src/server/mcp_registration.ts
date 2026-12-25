@@ -36,6 +36,7 @@ import {
   normalizeIdempotencyKey,
 } from "./server_config.js";
 import { buildContentFromResult } from "./run_step_model_result.js";
+import type { RequestTrace } from "./request_trace.js";
 import { loadUiHtml, runStepHandler } from "./run_step_transport.js";
 
 export const RUN_STEP_TOOL_ANNOTATIONS = Object.freeze({
@@ -106,7 +107,7 @@ function buildUiResourceContents(params: {
   };
 }
 
-function createAppServer(baseUrl: string): McpServer {
+function createAppServer(baseUrl: string, trace?: RequestTrace): McpServer {
   const s3VideoOrigin = "https://mycanvasvideos.s3.amazonaws.com";
   const widgetOrigin = (() => {
     const raw = String(baseUrl || "").trim();
@@ -231,7 +232,8 @@ function createAppServer(baseUrl: string): McpServer {
         normalizedStepId,
         (args.state ?? {}) as Record<string, unknown>
       );
-      const correlationId = resolveCorrelationIdFromExtra(extra);
+      trace?.mark("tool_entered");
+      const correlationId = trace?.correlationId || resolveCorrelationIdFromExtra(extra);
       const traceId = resolveTraceIdFromExtra(extra) || correlationId;
       const localeFromExtra = resolveLocaleHintFromExtra(extra);
       const hostWidgetSessionId = normalizeHostWidgetSessionId(
@@ -259,7 +261,8 @@ function createAppServer(baseUrl: string): McpServer {
         trace_id: traceId,
         host_widget_session_id: hostWidgetSessionId,
         state: (args.state ?? {}) as Record<string, unknown>,
-      });
+      }, trace);
+      trace?.mark("select_render_source");
       const structuredContent = handlerOutput.structuredContent;
       const meta = handlerOutput.meta;
       const structuredResult =
@@ -312,7 +315,10 @@ function createAppServer(baseUrl: string): McpServer {
           host_widget_session_id_present: renderSourceOrdering.hostWidgetSessionId ? "true" : "false",
         }
       );
+      trace?.bind(renderSourceOrdering.sessionId);
+      trace?.mark("build_content");
       const contentText = buildContentFromResult(contentSource, { isFirstStart });
+      trace?.mark("tool_returned");
       return {
         content: [{ type: "text", text: contentText }],
         structuredContent,
