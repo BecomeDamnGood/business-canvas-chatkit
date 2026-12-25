@@ -24,18 +24,39 @@ const clampMs = (ms: number) => Math.min(86400000, Math.max(0, Math.round(ms)));
 const actionFor = (value: string) => actions.find(a => a === value) ?? "other";
 const outcomeFor = (value: string) => outcomes.find(o => o === value) ?? "other";
 
+// The host controls the embedded document's base URI. Use the service URL
+// injected with the resource, even if the host replaces the <base> element.
+export function observationEndpoint(service: string): URL | undefined {
+  try {
+    const url = new URL("/api/widget-observations", service);
+    if (url.username || url.password) return;
+    if (url.protocol === "https:" ||
+        (url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname))) return url;
+  } catch { /* Missing or unexpanded server configuration. */ }
+}
+
 async function deliver(session: string, observations: Observation[]): Promise<boolean> {
   if (!enabled || !observations.length) return false;
   try {
-    const endpoint = new URL("/api/widget-observations", document.baseURI);
-    if (endpoint.protocol !== "https:" && !["localhost", "127.0.0.1"].includes(endpoint.hostname)) return false;
-    const response = await fetch(endpoint, {
-      method: "POST", credentials: "omit", referrerPolicy: "no-referrer", redirect: "error", keepalive: true,
+    const service = document.getElementById("observationControls")?.dataset.observationBase;
+    const endpoint = observationEndpoint(service || "");
+    if (!endpoint) {
+      console.warn("[widget_observations] missing endpoint");
+      return false;
+    }
+    const base_matches = observationEndpoint(document.baseURI)?.origin === endpoint.origin;
+    const response = await fetch(endpoint.href, {
+      method: "POST", credentials: "omit", referrerPolicy: "no-referrer", redirect: "error",
+      keepalive: observations.some(e => e.signal === "pagehide" || e.signal === "hidden"),
       headers: { "Content-Type": "text/plain;charset=UTF-8" },
-      body: JSON.stringify({ session_id: session, instance, observations }),
+      body: JSON.stringify({ session_id: session, instance, observations, base_matches }),
     });
+    if (response.status !== 204) console.warn("[widget_observations] HTTP " + response.status);
     return response.status === 204;
-  } catch { return false; }
+  } catch {
+    console.warn("[widget_observations] delivery failed");
+    return false;
+  }
 }
 
 function flush() {

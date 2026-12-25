@@ -24,6 +24,7 @@ const observation: z.ZodType<Observation> = z.object({
 export const widgetBatch = z.object({
   session_id: z.string().max(40).refine(id => id !== "" && normalizeBootstrapSessionId(id) === id),
   instance: z.string().uuid(),
+  base_matches: z.boolean().optional(),
   observations: z.array(observation).min(1).max(16),
 }).strict();
 
@@ -49,27 +50,34 @@ export async function receiveWidgetObservations(req: IncomingMessage, res: Serve
   // Sandboxed widget origins can be opaque. This write-only endpoint never accepts cookies as auth.
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Cache-Control", "no-store");
-  const finish = (status: number) => res.writeHead(status).end();
+  const finish = (status: number, cause?: string) => {
+    if (cause) console.warn(JSON.stringify({
+      event: "widget_observation_rejected", version: VERSION, status, cause,
+    }));
+    return res.writeHead(status).end();
+  };
   if (req.method !== "POST") return finish(405);
   if (process.env.WIDGET_DIAGNOSTICS === "0") return finish(403);
-  if (!/^text\/plain(?:;|$)/i.test(req.headers["content-type"] ?? "")) return finish(415);
+  if (!/^text\/plain(?:;|$)/i.test(req.headers["content-type"] ?? "")) return finish(415, "content_type");
   try {
     const raw = await readBodyWithLimit(req, 12288);
     const parsed = widgetBatch.safeParse(JSON.parse(raw.toString("utf8")));
-    if (!parsed.success) return finish(400);
-    const { session_id, instance, observations } = parsed.data;
-    if (!admit(session_id, observations.length)) return finish(429);
+    if (!parsed.success) return finish(400, "schema");
+    const { session_id, instance, observations, base_matches } = parsed.data;
+    if (!admit(session_id, observations.length)) return finish(429, "quota");
     const snapshot = await readSharedSession(session_id);
-    if (!snapshot || snapshot.updatedAtMs < Date.now() - BOOTSTRAP_SESSION_REGISTRY_TTL_MS ||
-        observations.some(e => e.response_seq > snapshot.lastResponseSeq)) return finish(403);
+    if (!snapshot) return finish(403, "unknown_session");
+    if (snapshot.updatedAtMs < Date.now() - BOOTSTRAP_SESSION_REGISTRY_TTL_MS) return finish(403, "expired_session");
+    if (observations.some(e => e.response_seq > snapshot.lastResponseSeq)) return finish(403, "future_sequence");
     for (const e of observations) {
       console.info(JSON.stringify({
-        event: "widget_observation", schema_version: 1, version: VERSION, session_id, instance, ...e,
+        event: "widget_observation", schema_version: 1, version: VERSION, session_id, instance, base_matches, ...e,
       }));
     }
     return finish(204);
   } catch (error) {
-    return finish(error instanceof SyntaxError ? 400 :
-      (error as { code?: string }).code === "body_too_large" ? 413 : 503);
+    if (error instanceof SyntaxError) return finish(400, "json");
+    if ((error as { code?: string }).code === "body_too_large") return finish(413, "body_size");
+    return finish(503, "ingestion_error");
   }
 }

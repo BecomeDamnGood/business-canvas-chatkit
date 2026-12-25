@@ -1,3 +1,4 @@
+import { emitUsageAnalyticsEvents } from "../handlers/run_step_response.js";
 import { actionReference } from "../shared/widget_observation.js";
 import { readFileSync } from "node:fs";
 
@@ -385,6 +386,8 @@ async function runStepHandler(args: RunStepHandlerArgs): Promise<{ structuredCon
         ? (resultUi.view as Record<string, unknown>)
         : {};
 
+    // A replay or a stale drop returns above without allocating a new turn.
+    emitUsageAnalyticsEvents(resultForClient, resultState, responseSeq, context);
     const bootstrapWaitingLocale = resultUiFlags.bootstrap_waiting_locale === true;
     const bootstrapRetryHint = safeString(resultUiFlags.bootstrap_retry_hint ?? "");
     const bootstrapRetryScheduled = bootstrapWaitingLocale && bootstrapRetryHint === "poll";
@@ -416,6 +419,7 @@ async function runStepHandler(args: RunStepHandlerArgs): Promise<{ structuredCon
         bootstrap_retry_scheduled: bootstrapRetryScheduled,
         ui_view_mode: safeString(resultUiView.mode ?? ""),
         server_duration_ms: Date.now() - nowMs,
+        response_seq: responseSeq,
         observation_screen: process.env.WIDGET_DIAGNOSTICS === "0" ? "" :
           resultState.current_step === "step_0" && resultUiView.mode === "prestart" ? "welcome" :
           resultState.current_step === "dream" && resultUiView.mode === "interactive" ? "dream" : "",

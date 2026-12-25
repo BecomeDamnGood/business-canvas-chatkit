@@ -159,22 +159,20 @@ function compareModeForLogs(
   return trimmedString(pendingInteraction.kind).toLowerCase();
 }
 
-function numericTurnIndex(value: unknown): number {
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed) || parsed < 0) return 0;
-  return Math.trunc(parsed);
-}
-
-function emitUsageAnalyticsEvents(
+// Called only after the transport has assigned an atomic server sequence.
+export function emitUsageAnalyticsEvents(
   response: Record<string, unknown>,
-  state: Record<string, unknown>
+  state: Record<string, unknown>,
+  sessionTurnIndex: number,
+  request: { correlationId: string; traceId: string }
 ): void {
   const ui = asLogRecord(response.ui);
   const uiView = asLogRecord(ui.view);
   const uiPendingInteraction = pendingInteractionRecord(ui);
   const uiDreamBuilderContract = asLogRecord(ui.dream_builder_contract);
   const decisionContext = createLogContext(response, state);
-  const sessionTurnIndex = numericTurnIndex(state.__session_turn_index);
+  decisionContext.correlation_id = request.correlationId;
+  decisionContext.trace_id = request.traceId;
   const uiViewMode = trimmedString(uiView.mode).toLowerCase();
   const compareEnabled =
     pendingInteractionIsCompare(uiPendingInteraction) ||
@@ -186,7 +184,7 @@ function emitUsageAnalyticsEvents(
     ui_view_mode: uiViewMode,
   };
 
-  if (sessionTurnIndex === 1) {
+  if (sessionTurnIndex === 1 && decisionContext.session_id) {
     logStructuredEvent("info", "app_usage_session_started", decisionContext, {
       ...analyticsBase,
     });
@@ -468,7 +466,6 @@ export function createRunStepResponseHelpers(deps: RunStepResponseDeps) {
       decisionContext,
       buildUiRenderDecisionLogDetails(finalResponse, stateForDecision)
     );
-    emitUsageAnalyticsEvents(finalResponse, stateForDecision);
     if (Object.prototype.hasOwnProperty.call(finalResponse, "__canonical_view_decision")) {
       delete finalResponse.__canonical_view_decision;
     }

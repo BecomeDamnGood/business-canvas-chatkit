@@ -119,6 +119,7 @@ async function readResourceUri(resourceUri) {
     `resources/read content mimeType mismatch voor ${resourceUri}`
   );
   assert.equal(typeof content?.text === "string" && content.text.length > 0, true, `resources/read HTML ontbreekt voor ${resourceUri}`);
+  assert.ok(content.text.includes(`data-observation-base="${legacyWidgetBaseUrl}/"`), "Missing independent diagnostics URL");
 }
 
 async function readUiResource() {
@@ -238,12 +239,14 @@ async function main() {
   });
 
   let stdoutTail = "";
+  let usageOutput = "";
   let stderrTail = "";
   let serverAlive = true;
   server.on("exit", () => {
     serverAlive = false;
   });
   server.stdout.on("data", (buf) => {
+    usageOutput += String(buf);
     stdoutTail = `${stdoutTail}${String(buf)}`.slice(-4000);
   });
   server.stderr.on("data", (buf) => {
@@ -329,6 +332,13 @@ async function main() {
     const duplicateBehavior =
       duplicateSeq2 === duplicateSeq1 ? "replay" : duplicateSeq2 > duplicateSeq1 ? "fresh" : "invalid";
     assert.equal(duplicateBehavior, "replay", "duplicate request moet dezelfde response replayen");
+    const usage = usageOutput.split("\n")
+      .filter(line => line.startsWith('{"event":"app_usage_'))
+      .map(line => JSON.parse(line))
+      .filter(row => row.session_id === firstWidgetResult.state.bootstrap_session_id);
+    assert.equal(usage.filter(row => row.event === "app_usage_session_started").length, 1);
+    assert.deepEqual(usage.filter(row => row.event === "app_usage_step_viewed")
+      .map(row => row.session_turn_index), [1, 2]);
 
     const conflictCandidate = await callRunStep({
       ...duplicatePayload,

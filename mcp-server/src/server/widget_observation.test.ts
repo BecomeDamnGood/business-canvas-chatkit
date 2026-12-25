@@ -40,6 +40,8 @@ test("joins use only the generated random suffix for the same registered action"
 
 test("ingestion requires a current server session and a known response sequence", async t => {
   const logs: string[] = [];
+  const rejects: string[] = [];
+  t.mock.method(console, "warn", (line: string) => rejects.push(line));
   t.mock.method(console, "info", (line: string) => logs.push(line));
   const server = createServer(receiveWidgetObservations);
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -60,12 +62,17 @@ test("ingestion requires a current server session and a known response sequence"
   assert.equal((await post("X".repeat(13000))).status,413);
   assert.equal((await post(JSON.stringify({...batch,text:"PRIVATE"}))).status,400);
   assert.equal(logs.length,0);
+  assert.deepEqual(rejects.map(line => JSON.parse(line).cause),
+    ["unknown_session","future_sequence","expired_session","json","body_size","schema"]);
+  assert.ok(!rejects.join("").includes(session_id));
   const response = await send();
   assert.equal(response.status,204);
   assert.equal(response.headers.get("access-control-allow-origin"),"*");
   assert.equal(logs.length,1);
   assert.ok(!logs[0].includes("PRIVATE"));
   assert.equal(JSON.parse(logs[0]).event,"widget_observation");
+  assert.equal((await post(JSON.stringify({...batch,base_matches:false}))).status,204);
+  assert.equal(JSON.parse(logs[1]).base_matches,false);
 });
 
 test("report separates unavailable data, no later step in range and self-reported reasons", () => {
