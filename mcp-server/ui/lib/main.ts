@@ -15,6 +15,7 @@ import {
   handleBridgeResponse,
   handleToolResultAndMaybeScheduleBootstrapRetry,
   initActionsConfig,
+  initializeAppBridge,
   isTrustedBridgeMessageEvent,
   notifyHostTransportSignal,
   resolveAllowedHostOrigin,
@@ -374,6 +375,10 @@ import { getIsLoading, setSessionStarted, setSessionWelcomeShown } from "./ui_st
         handleBridgeResponse(data);
         return;
       }
+    });
+    // Install the trusted parent listener before starting the handshake.
+    void initializeAppBridge(document.documentElement.dataset.uiVersion || "1").catch(() => {
+      console.warn("[ui_initialize_failed]");
     });
   }
   function syncSendButtonState(input) {

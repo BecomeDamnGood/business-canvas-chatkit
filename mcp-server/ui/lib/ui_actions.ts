@@ -2222,17 +2222,36 @@ async function callToolViaBridge(
   }
   const allowProbe = opts?.allowUnconfirmedBridge === true;
   if (!canUseBridge() && !allowProbe) throw new Error("bridge unavailable");
-  const id = `bsc_${Date.now()}_${++bridgeSeq}`;
   const { clean: argsClean, removedPaths } = sanitizeForPostMessage(args, {
     basePath: "params.arguments",
   });
   const safeArgs = (argsClean ?? {}) as JSONValue;
-  const message = {
-    jsonrpc: "2.0",
-    id,
-    method: "tools/call",
-    params: { name, arguments: safeArgs },
-  };
+  return requestFromHost("tools/call", { name, arguments: safeArgs }, removedPaths);
+}
+
+// MCP Apps starts with a request from the embedded view. The host can withhold
+// the initial tool result until it receives our completion notification.
+export async function initializeAppBridge(version: string): Promise<void> {
+  if (!hasBridgeParent() || !resolveAllowedHostOrigin()) return;
+  const result = await requestFromHost("ui/initialize", {
+    protocolVersion: "2026-01-26",
+    appInfo: { name: "business-canvas-widget", version },
+    appCapabilities: {},
+  });
+  if (!result || typeof result !== "object" || !("protocolVersion" in result)) {
+    throw new Error("Missing MCP Apps protocol version");
+  }
+  safePostMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} });
+  setBridgeEnabled(true);
+}
+
+function requestFromHost(
+  method: "tools/call" | "ui/initialize",
+  params: Record<string, unknown>,
+  removedPaths?: string[]
+): Promise<unknown> {
+  const id = `bsc_${Date.now()}_${++bridgeSeq}`;
+  const message = { jsonrpc: "2.0", id, method, params };
   return new Promise((resolve, reject) => {
     const timeoutId = setTimeout(() => {
       pendingBridgeCalls.delete(id);
