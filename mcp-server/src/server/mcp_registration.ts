@@ -1,4 +1,5 @@
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
 
 import {
   MCP_TOOL_CONTRACT_FAMILY_VERSION,
@@ -46,10 +47,10 @@ export const RUN_STEP_TOOL_ANNOTATIONS = Object.freeze({
 
 export const RUN_STEP_TOOL_SECURITY_SCHEMES = Object.freeze([{ type: "noauth" }] as const);
 
-function buildUiResourceUri(version: string): string {
-  const normalizedVersion = encodeURIComponent(safeString(version || "").trim() || "v1");
-  return `ui://widget/business-canvas-step-card-${normalizedVersion}.html`;
-}
+// ChatGPT may still use the published tool definition after a server deploy.
+// Keep this address stable and put the build version in the HTML itself.
+const uiResourceUri = "ui://widget/business-canvas-step-card.html";
+const versionedResourceTemplate = "ui://widget/business-canvas-step-card-v{release}.html";
 
 function buildLegacyUiResourceBaseUri(baseUrl: string): string {
   const raw = safeString(baseUrl || "").trim();
@@ -138,9 +139,18 @@ function createAppServer(baseUrl: string): McpServer {
   );
 
   // Register UI resource
-  const uiResourceUri = buildUiResourceUri(VERSION);
   const legacyUiResourceBaseUri = buildLegacyUiResourceBaseUri(baseUrl);
-  
+  const readWidget = (resourceUri: string, requestedVersion: string) => {
+    const result = buildUiResourceContents({ resourceUri, baseUrl, widgetOrigin, widgetUiCsp, widgetCompatCsp });
+    console.info(JSON.stringify({
+      event: "widget_resource_read",
+      requested_version: requestedVersion,
+      served_version: VERSION,
+      bundle_loaded: result.contents[0].text.includes("data-ui-version="),
+    }));
+    return result;
+  };
+
   server.registerResource(
     UI_RESOURCE_NAME,
     uiResourceUri,
@@ -148,14 +158,21 @@ function createAppServer(baseUrl: string): McpServer {
       mimeType: "text/html;profile=mcp-app",
       description: "Business Strategy Canvas Builder widget UI",
     },
-    async () => {
-      return buildUiResourceContents({
-        resourceUri: uiResourceUri,
-        baseUrl,
-        widgetOrigin,
-        widgetUiCsp,
-        widgetCompatCsp,
-      });
+    async () => readWidget(uiResourceUri, "stable")
+  );
+
+  server.registerResource(
+    `${UI_RESOURCE_NAME}-versioned`,
+    new ResourceTemplate(versionedResourceTemplate, { list: undefined }),
+    {
+      mimeType: "text/html;profile=mcp-app",
+      description: "Previously published Business Strategy Canvas Builder widget addresses",
+    },
+    async (uri, { release }) => {
+      if (typeof release !== "string" || !/^[0-9]{1,9}$/.test(release)) {
+        throw new McpError(ErrorCode.InvalidParams, "Invalid widget version");
+      }
+      return readWidget(uri.toString(), `v${release}`);
     }
   );
 
@@ -167,14 +184,7 @@ function createAppServer(baseUrl: string): McpServer {
         mimeType: "text/html;profile=mcp-app",
         description: "Legacy absolute Business Strategy Canvas Builder widget UI",
       },
-      async () =>
-        buildUiResourceContents({
-          resourceUri: legacyUiResourceBaseUri,
-          baseUrl,
-          widgetOrigin,
-          widgetUiCsp,
-          widgetCompatCsp,
-        })
+      async () => readWidget(legacyUiResourceBaseUri, "legacy-absolute")
     );
 
     for (const [index, template] of buildLegacyUiResourceTemplates(legacyUiResourceBaseUri).entries()) {
@@ -185,14 +195,7 @@ function createAppServer(baseUrl: string): McpServer {
           mimeType: "text/html;profile=mcp-app",
           description: "Legacy absolute Business Strategy Canvas Builder widget UI",
         },
-        async (requestedUri) =>
-          buildUiResourceContents({
-            resourceUri: requestedUri.toString(),
-            baseUrl,
-            widgetOrigin,
-            widgetUiCsp,
-            widgetCompatCsp,
-          })
+        async (requestedUri) => readWidget(requestedUri.toString(), "legacy-absolute")
       );
     }
   }

@@ -164,6 +164,8 @@ async function readUiResource() {
 
   const legacyBaseUri = `${legacyWidgetBaseUrl}/ui/step-card`;
   const legacyUris = [
+    "ui://widget/business-canvas-step-card-v501.html",
+    "ui://widget/business-canvas-step-card-v502.html",
     legacyBaseUri,
     `${legacyBaseUri}?v=v474`,
     `${legacyBaseUri}?view=default`,
