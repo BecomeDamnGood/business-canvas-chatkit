@@ -1,6 +1,7 @@
 import type { ServerResponse } from "node:http";
 import { logStructuredEvent } from "./observability.js";
 import { normalizeBootstrapSessionId } from "./ordering_parity.js";
+import { captureBadRequests, describeRpcMethod, type RejectionDetails } from "./rpc_rejection.js";
 import { VERSION } from "./server_config.js";
 import { sessionRef } from "./shared_session_store.js";
 
@@ -20,9 +21,14 @@ export class RequestTrace {
   private timedOut = false;
   private rpc = "unknown";
   private result = "none";
+  private rejection?: RejectionDetails;
+  private body?: unknown;
 
   constructor(readonly correlationId: string, private traceId: string, private res: ServerResponse) {
-    res.once("finish", () => this.emit("mcp_response_finished"));
+    res.once("finish", () => {
+      this.body = undefined;
+      this.emit("mcp_response_finished");
+    });
     res.once("close", () => {
       if (!res.writableFinished) this.emit("mcp_response_closed_early", true);
     });
@@ -33,10 +39,13 @@ export class RequestTrace {
     this.session = normalizeBootstrapSessionId(id) || this.session;
   }
 
+  watchBadRequests(protocol: string) {
+    captureBadRequests(this.res, protocol, () => this.body, details => { this.rejection = details; });
+  }
+
   method(body: unknown) {
-    const method = (body as {method?: unknown})?.method;
-    this.rpc = ["initialize","notifications/initialized","tools/list","tools/call","resources/list","resources/read"]
-      .find(item => item === method) ?? "other";
+    this.body = body;
+    this.rpc = describeRpcMethod(body);
   }
 
   mark(stage: Stage) {
@@ -78,7 +87,7 @@ export class RequestTrace {
         headers_sent: this.res.headersSent, writable_ended: this.res.writableEnded,
         finished: this.res.writableFinished, destroyed: this.res.destroyed,
         http_status: this.res.headersSent ? this.res.statusCode : undefined,
-        ...this.failure, ...details,
+        ...this.failure, ...this.rejection, ...details,
       });
   }
 }

@@ -617,6 +617,7 @@ const httpServer = async (req: any, res: any) => {
 
     const baseUrl = resolveBaseUrl(req);
     const trace = new RequestTrace(correlationId, traceId, res);
+    trace.watchBadRequests(getHeader(req, "mcp-protocol-version"));
     const mcpServer = createAppServer(baseUrl, trace);
     const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
 

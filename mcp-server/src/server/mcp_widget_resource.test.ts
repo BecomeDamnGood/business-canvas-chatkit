@@ -13,6 +13,7 @@ test("published ChatGPT widget addresses keep serving the current bundle across 
   try {
     await client.connect(clientTransport);
     const tool = (await client.listTools()).tools.find(t => t.name === "run_step");
+    assert.equal(tool?.description, "Opens or continues an interactive Business Strategy Canvas. The entrepreneur defines the business, its purpose, customers, and strategic choices step by step in the canvas.");
     const uri = "ui://widget/business-canvas-step-card.html";
     assert.equal(tool?._meta?.["openai/outputTemplate"], uri);
     assert.equal((tool?._meta?.ui as { resourceUri?: string })?.resourceUri, uri);

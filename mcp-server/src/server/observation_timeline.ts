@@ -15,6 +15,8 @@ const diagnosticFields = [
   "signals","first_ordinal","last_ordinal","first_signal","last_signal","batch_size","widget_ms",
   "store_state","stored","stored_seq","updated_at_ms","expires_at_s","session_age_ms","ttl_ms",
   "rpc_method","rpc_result","stage","stage_ms","request_ms","completed_ms","timed_out","timeout_ms",
+  "rpc_error_code","rpc_error_message","rpc_protocol","rpc_batch_size","rpc_batch_methods",
+  "rpc_invalid_index","rpc_schema_issues","rpc_unexpected_fields","rpc_shape",
   "http_status","headers_sent","writable_ended","finished","destroyed","failure_source","failure_stage","failure_class",
 ];
 const extra = [...new Set([...widgetFields, ...diagnosticFields])].filter(k => k !== "event" && k !== "response_seq");
@@ -26,6 +28,7 @@ export const timelineQuery = `fields @timestamp, event, session_id, instance, re
     "widget_observation_rejected","session_snapshot_write","mcp_request_timeout","mcp_response_finished",
     "mcp_response_closed_early","mcp_trace_error"]
   and ((ispresent(session_id) and session_id != "") or ispresent(session_ref)
+    or (event="mcp_response_finished" and http_status=400)
     or event in ["mcp_request_timeout","mcp_response_closed_early","mcp_trace_error","widget_observation_rejected"])
 | sort @timestamp asc`;
 
@@ -40,7 +43,7 @@ export function timelines(rows: Row[]) {
     }
   }
   for (const [i,row] of rows.entries()) {
-    const key = row.session_id || (row.session_ref && (byRef.get(row.session_ref) || row.session_ref)) || "unknown-" + i;
+    const key = row.session_id || (row.session_ref && (byRef.get(row.session_ref) || row.session_ref)) || "unknown-" + (row.correlation_id || i);
     if (!sessions.has(key)) sessions.set(key, []);
     sessions.get(key)!.push(row);
   }
@@ -52,7 +55,7 @@ export function timelines(rows: Row[]) {
     const diagnostics = session.filter(r => !["run_step_response","widget_observation",
       "run_step_action_liveness_dispatch","run_step_action_liveness_ack"].includes(r.event));
     if (!observations.length && !responses.some(r => r.observation_screen) &&
-        !diagnostics.some(r => !["session_snapshot_write","mcp_response_finished"].includes(r.event))) continue;
+        !diagnostics.some(r => r.http_status === "400" || !["session_snapshot_write","mcp_response_finished"].includes(r.event))) continue;
     const requests = [...new Set(session.map(r => r.correlation_id).filter(Boolean))];
     const request = (r: Row) => r.correlation_id ? requests.indexOf(r.correlation_id) + 1 : undefined;
     const instances = [...new Set(observations.map(r => r.instance))];

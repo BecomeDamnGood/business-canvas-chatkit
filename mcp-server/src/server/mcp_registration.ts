@@ -206,7 +206,7 @@ function createAppServer(baseUrl: string, trace?: RequestTrace): McpServer {
     {
       title: "Business Strategy Canvas Builder",
       description:
-        "Use this tool to open or progress the Business Strategy Canvas Builder UI. Do not generate business content in chat. Do not summarize or explain what the app shows. After calling this tool, output nothing. All questions and interaction happen inside the app UI.",
+        "Opens or continues an interactive Business Strategy Canvas. The entrepreneur defines the business, its purpose, customers, and strategic choices step by step in the canvas.",
       inputSchema: RunStepToolInputSchema,
       annotations: RUN_STEP_TOOL_ANNOTATIONS,
       outputSchema: RunStepToolStructuredContentOutputSchema,
