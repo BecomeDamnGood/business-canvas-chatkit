@@ -440,6 +440,7 @@ async function callOnceStrictJson(args: Omit<StrictJsonCallArgs<any>, "zodSchema
         },
       },
 
+      ...(args.model === "gpt-6-luna" ? { reasoning: { effort: "none" } } : {}),
       temperature: args.temperature ?? 0.2,
       top_p: args.topP ?? 1,
       max_output_tokens: args.maxOutputTokens ?? 2048,

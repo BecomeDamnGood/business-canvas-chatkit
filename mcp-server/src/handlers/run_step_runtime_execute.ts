@@ -133,7 +133,7 @@ export async function runStepRuntimeExecute(
     });
   };
 
-  const baselineModel = process.env.OPENAI_MODEL?.trim() || "gpt-4.1";
+  const baselineModel = process.env.OPENAI_MODEL?.trim() || "gpt-6-luna";
   const model = baselineModel;
   const modelRoutingEnabled = envFlagEnabled("BSC_MODEL_ROUTING_V1", false);
   const modelRoutingShadow = envFlagEnabled("BSC_MODEL_ROUTING_SHADOW", true);
