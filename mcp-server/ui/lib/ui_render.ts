@@ -1,3 +1,4 @@
+import { observationScreen } from "../../src/shared/widget_observation.js";
 import { observeScreen, observeBlock, observeInvalidScore } from "./widget_observation.js";
 /**
  * Main card rendering, choice buttons, stepper, formatText, error views.
@@ -768,21 +769,21 @@ function collectPendingScoresFromDom(requireComplete: boolean): number[][] | nul
   return requireComplete ? payload : hasAnyValue ? payload : null;
 }
 
-function dispatchContractAction(action: RenderableContractAction): void {
-  if (getIsLoading()) return;
+function dispatchContractAction(action: RenderableContractAction, activation: Event): void {
+  if (getIsLoading()) return observeBlock("loading", activation);
   if (action.role === "start") {
     setSessionStarted(true);
     setSessionWelcomeShown(false);
-    callRunStep(action.actionCode, { started: "true" });
+    callRunStep(action.actionCode, { started: "true" }, { activation });
     return;
   }
   if (action.role === "score_submit") {
     const pendingScores = collectPendingScoresForContractAction();
-    if (!pendingScores) { observeBlock("scores_incomplete"); return; }
-    callRunStep(action.actionCode, { __pending_scores: pendingScores });
+    if (!pendingScores) { observeBlock("scores_incomplete", activation); return; }
+    callRunStep(action.actionCode, { __pending_scores: pendingScores }, { activation });
     return;
   }
-  callRunStep(action.actionCode);
+  callRunStep(action.actionCode, undefined, { activation });
 }
 
 function renderActionSurfaceButtons(params: {
@@ -807,8 +808,8 @@ function renderActionSurfaceButtons(params: {
     button.setAttribute("data-bsc-action-code", action.actionCode);
     button.setAttribute("data-bsc-action-role", action.role);
     button.setAttribute("data-bsc-action-surface", action.surface);
-    button.addEventListener("click", () => {
-      dispatchContractAction(action);
+    button.addEventListener("click", event => {
+      dispatchContractAction(action, event);
     });
     container.appendChild(button);
   }
@@ -1428,9 +1429,9 @@ export function renderChoiceButtons(choices: Choice[] | null | undefined, result
     btn.type = "button";
     btn.textContent = label;
     btn.disabled = isLoading;
-    btn.addEventListener("click", () => {
-      if (getIsLoading()) return;
-      callRunStep(actionCode);
+    btn.addEventListener("click", activation => {
+      if (getIsLoading()) return observeBlock("loading", activation);
+      callRunStep(actionCode, undefined, { activation });
     });
     wrap.appendChild(btn);
   }
@@ -1659,8 +1660,7 @@ export function render(overrideToolOutput?: unknown): void {
   const startHint = document.getElementById("startHint");
   const primaryActionWrap = document.getElementById("primaryActionWrap");
   const auxiliaryActionWrap = document.getElementById("auxiliaryActionWrap");
-  const diagnosticScreen = state.current_step === "dream" ? "dream" :
-    state.current_step === "step_0" ? (viewModeRaw === "prestart" ? "welcome" : "validation") : undefined;
+  const diagnosticScreen = observationScreen(state.current_step, viewModeRaw);
   if (!inputWrap || !btnStart || !startHint) {
     observeScreen(state, lang, diagnosticScreen, "blocked", undefined, "content_missing");
     return;

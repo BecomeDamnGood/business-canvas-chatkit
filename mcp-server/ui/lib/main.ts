@@ -390,17 +390,17 @@ import { getIsLoading, setSessionStarted, setSessionWelcomeShown } from "./ui_st
     const inputVal = (input.value || "").trim();
     setSendEnabled(inputVal.length > 0);
   }
-  function submitWidgetInput() {
-    if (getIsLoading()) return observeBlock("loading");
+  function submitWidgetInput(activation) {
+    if (getIsLoading()) return observeBlock("loading", activation);
     const input = document.getElementById("input");
-    if (input?.disabled === true || input?.readOnly === true) return observeBlock("read_only");
+    if (input?.disabled === true || input?.readOnly === true) return observeBlock("read_only", activation);
     const inputVal = (input?.value || "").trim();
-    if (!inputVal) return observeBlock("empty");
+    if (!inputVal) return observeBlock("empty", activation);
     clearPendingStep0Prewarm();
     const submitActionCode = actionCodeFromState("ui_action_text_submit");
     const submitPayloadMode = actionPayloadModeFromState("ui_action_text_submit") || "text";
     if (!submitActionCode) {
-      observeBlock("missing_action");
+      observeBlock("missing_action", activation);
       console.warn("[ui_action_missing]", { state_key: "ui_action_text_submit" });
       setInlineNotice(
         uiStringFromContract("error.contract.body")
@@ -424,7 +424,7 @@ import { getIsLoading, setSessionStarted, setSessionWelcomeShown } from "./ui_st
       if (input) input.value = "";
       setSendEnabled(false);
       win.__dreamScoringScores = [];
-      callRunStep(submitActionCode, { __pending_scores: payloadScores });
+      callRunStep(submitActionCode, { __pending_scores: payloadScores }, { activation });
       return;
     }
     if (input) input.value = "";
@@ -432,7 +432,8 @@ import { getIsLoading, setSessionStarted, setSessionWelcomeShown } from "./ui_st
     const pendingScores = collectPartialPendingScoresForContractAction();
     callRunStep(
       submitActionCode,
-      pendingScores ? { __text_submit: inputVal, __pending_scores: pendingScores } : { __text_submit: inputVal }
+      pendingScores ? { __text_submit: inputVal, __pending_scores: pendingScores } : { __text_submit: inputVal },
+      { activation }
     );
   }
   var inputEl = document.getElementById("input");
@@ -447,23 +448,24 @@ import { getIsLoading, setSessionStarted, setSessionWelcomeShown } from "./ui_st
       const ev = event;
       if (ev.key === "Enter" && !ev.shiftKey && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
         ev.preventDefault();
-        submitWidgetInput();
+        submitWidgetInput(event);
       }
     });
     sync();
   }
   var sendEl = document.getElementById("send");
   if (sendEl) {
-    sendEl.addEventListener("click", () => {
-      submitWidgetInput();
+    sendEl.addEventListener("click", (event) => {
+      submitWidgetInput(event);
     });
   }
   var comparePickUser = document.getElementById("comparePickUser");
   if (comparePickUser) {
-    comparePickUser.addEventListener("click", () => {
-      if (getIsLoading()) return;
+    comparePickUser.addEventListener("click", (event) => {
+      if (getIsLoading()) return observeBlock("loading", event);
       const pendingAction = pendingInteractionAction("pick_user");
       if (!pendingAction?.actionCode || !pendingAction?.interactionId) {
+        observeBlock("missing_action", event);
         console.warn("[ui_pending_interaction_missing]", { action_id: "pick_user" });
         setInlineNotice(
           uiStringFromContract("error.contract.body")
@@ -472,15 +474,16 @@ import { getIsLoading, setSessionStarted, setSessionWelcomeShown } from "./ui_st
       }
       callRunStep(pendingAction.actionCode, {
         __submitted_pending_interaction_id: pendingAction.interactionId
-      });
+      }, { activation: event });
     });
   }
   var comparePickSuggestion = document.getElementById("comparePickSuggestion");
   if (comparePickSuggestion) {
-    comparePickSuggestion.addEventListener("click", () => {
-      if (getIsLoading()) return;
+    comparePickSuggestion.addEventListener("click", (event) => {
+      if (getIsLoading()) return observeBlock("loading", event);
       const pendingAction = pendingInteractionAction("pick_suggestion");
       if (!pendingAction?.actionCode || !pendingAction?.interactionId) {
+        observeBlock("missing_action", event);
         console.warn("[ui_pending_interaction_missing]", { action_id: "pick_suggestion" });
         setInlineNotice(
           uiStringFromContract("error.contract.body")
@@ -489,16 +492,17 @@ import { getIsLoading, setSessionStarted, setSessionWelcomeShown } from "./ui_st
       }
       callRunStep(pendingAction.actionCode, {
         __submitted_pending_interaction_id: pendingAction.interactionId
-      });
+      }, { activation: event });
     });
   }
   var btnStart = document.getElementById("btnStart");
   if (btnStart) {
-    btnStart.addEventListener("click", () => {
-      if (getIsLoading()) return;
+    btnStart.addEventListener("click", (event) => {
+      if (getIsLoading()) return observeBlock("loading", event);
       clearPendingStep0Prewarm();
       const actionCode = actionCodeFromState("ui_action_start");
       if (!actionCode) {
+        observeBlock("missing_action", event);
         console.warn("[ui_action_missing]", { state_key: "ui_action_start" });
         setInlineNotice(
           uiStringFromContract("error.contract.body")
@@ -508,7 +512,7 @@ import { getIsLoading, setSessionStarted, setSessionWelcomeShown } from "./ui_st
       }
       setSessionStarted(true);
       setSessionWelcomeShown(false);
-      callRunStep(actionCode, { started: "true" });
+      callRunStep(actionCode, { started: "true" }, { activation: event });
     });
   }
   if (typeof window !== "undefined") {

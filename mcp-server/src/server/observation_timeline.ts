@@ -1,3 +1,4 @@
+import { describeAttempts } from "./observation_attempts.js";
 import { sessionRef } from "./shared_session_store.js";
 import { actions, outcomes } from "../shared/widget_observation.js";
 import { REPORT_STEP_ORDER } from "./reports_analytics.js";
@@ -12,7 +13,7 @@ const widgetFields = [
 ];
 const diagnosticFields = [
   "version","response_seq","widget_version","screen","phase","cause","status","issue","field","failure",
-  "signals","first_ordinal","last_ordinal","first_signal","last_signal","batch_size","widget_ms",
+  "signals","attempts","first_ordinal","last_ordinal","first_signal","last_signal","batch_size","widget_ms",
   "store_state","stored","stored_seq","updated_at_ms","expires_at_s","session_age_ms","ttl_ms",
   "rpc_method","rpc_result","stage","stage_ms","request_ms","completed_ms","timed_out","timeout_ms",
   "rpc_error_code","rpc_error_message","rpc_protocol","rpc_batch_size","rpc_batch_methods",
@@ -23,7 +24,7 @@ const diagnosticFields = [
 const extra = [...new Set([...widgetFields, ...diagnosticFields])].filter(k => k !== "event" && k !== "response_seq");
 export const timelineQuery = `fields @timestamp, event, session_id, instance, response_seq, action_ref,
   step_id, ack_status, reason_code, action_code, observation_screen, server_duration_ms, correlation_id,
-  validation_state, validation_final_present, validation_input_present, rebase_applied,
+  rejection_detail, validation_state, validation_final_present, validation_input_present, rebase_applied,
   session_ref, instance_ref, ${extra.join(", ")}
 | filter event in ["widget_observation","run_step_action_liveness_dispatch","run_step_action_liveness_ack","run_step_response",
     "widget_observation_rejected","session_snapshot_write","mcp_request_timeout","mcp_response_finished",
@@ -63,17 +64,19 @@ export function timelines(rows: Row[]) {
     const instanceRefs = instances.map(id => id ? sessionRef(id) : "");
     const refs = new Map<string,number>();
     function reference(r: Row) {
-      if (!r.action_ref) return undefined;
+      if (r.action_ref == null || r.action_ref === "") return undefined;
       const key = (r.action || r.action_code) + "/" + r.action_ref;
       if (!refs.has(key)) refs.set(key,refs.size + 1);
       return refs.get(key);
     }
-    const server = session.filter(r => r.event === "run_step_action_liveness_ack").map(ack => {
+    const acknowledgements = session.filter(r => r.event === "run_step_action_liveness_ack");
+    const server = acknowledgements.map(ack => {
       const response = responses.find(r => r.correlation_id === ack.correlation_id);
       return {
         utc: ack["@timestamp"], request: request(ack), seq: Number(ack.response_seq), link: reference(ack),
         step: REPORT_STEP_ORDER.find(s => s.id === ack.step_id)?.id ?? "other",
         screen: response?.observation_screen || undefined,
+        detail: outcomes.find(o => o === response?.rejection_detail),
         validation_state: response?.validation_state, validation_final_present: response?.validation_final_present,
         validation_input_present: response?.validation_input_present, rebase_applied: response?.rebase_applied,
         action: actions.find(a => a === ack.action_code) ?? "other",
@@ -103,7 +106,8 @@ export function timelines(rows: Row[]) {
         ...Object.fromEntries(diagnosticFields.filter(key => row[key] !== undefined).map(key => [key, row[key]])),
       };
     });
-    output.push({session:output.length + 1, linked: session.some(row => Boolean(row.session_id)), server, widgets, events});
+    const attempts = describeAttempts(observations, acknowledgements, responses, reference);
+    output.push({attempts, session:output.length + 1, linked: session.some(row => Boolean(row.session_id)), server, widgets, events});
   }
   return output;
 }

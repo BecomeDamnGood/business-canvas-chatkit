@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
-import { errorClasses, errorKinds, actions, outcomes, phases, reasons, signals, type Observation } from "../shared/widget_observation.js";
+import { errorClasses, errorKinds, actions, outcomes, phases, screens, reasons, signals, type Observation } from "../shared/widget_observation.js";
 import { readBodyWithLimit } from "./observability.js";
 import { normalizeBootstrapSessionId } from "./ordering_parity.js";
 import { BOOTSTRAP_SESSION_REGISTRY_TTL_MS, VERSION } from "./server_config.js";
@@ -13,7 +13,7 @@ const observation: z.ZodType<Observation> = z.object({
   source_kind: z.enum(["document", "other", "unknown"]).optional(),
   source_line: count.max(9999999).positive().optional(), source_column: count.max(9999999).positive().optional(),
   frames: z.string().max(79).regex(/^\d{1,7}:\d{1,7}(,\d{1,7}:\d{1,7}){0,4}$/).optional(),
-  screen: z.enum(["welcome", "validation", "dream"]), phase: z.enum(phases), signal: z.enum(signals),
+  screen: z.enum(screens), phase: z.enum(phases), signal: z.enum(signals),
   response_seq: count.positive(), ordinal: count.positive(), elapsed_ms: ms, visible_ms: ms,
   widget_ms: ms, action_ref: z.number().int().min(0).max(36 ** 8 - 1).optional(),
   draft: z.boolean(), action: z.enum(actions).optional(), reason: z.enum(reasons).optional(),
@@ -90,6 +90,11 @@ export async function receiveWidgetObservations(req: IncomingMessage, res: Serve
       response_seq: Math.max(...observations.map(e => e.response_seq)),
     });
     if (!admit(session_id, observations.length)) return finish(429, "quota");
+    // Retain bounded, unverified attempt metadata on a rejected batch, never
+    // fold it into accepted observations or revive an expired session.
+    const rejectedAttempts = observations.filter(e => e.attempt != null).map(e =>
+      [e.ordinal, e.attempt, e.signal, e.action, e.action_ref, e.outcome, e.error_kind].join("/"));
+    if (rejectedAttempts.length) context.attempts = rejectedAttempts.join(",");
     const { snapshot, store } = await lookupSharedSession(session_id);
     Object.assign(context, store, { ttl_ms: BOOTSTRAP_SESSION_REGISTRY_TTL_MS });
     if (snapshot) context.session_age_ms = Date.now() - snapshot.updatedAtMs;

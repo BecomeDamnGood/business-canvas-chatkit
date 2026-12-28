@@ -1,4 +1,4 @@
-import { observeAttempt, observeRenderSkipped } from "./widget_observation.js";
+import { activationSuffix, observeAttempt, observeRenderSkipped } from "./widget_observation.js";
 /**
  * run_step calling, rate limit UX, and loading/disable logic.
  * Uses ui_state for shared state; no state export from this module.
@@ -2431,15 +2431,15 @@ function parseBool(value: unknown): boolean {
   return value === true || String(value || "").trim().toLowerCase() === "true";
 }
 
-function generateClientActionId(actionCode: string): string {
-  const suffix = Math.random().toString(36).slice(2, 10);
+function generateClientActionId(actionCode: string, event?: Event): string {
+  const suffix = activationSuffix(event) ?? Math.random().toString(36).slice(2, 10);
   return `ca_${Date.now()}_${String(actionCode || "ACTION").trim().toLowerCase()}_${suffix}`;
 }
 
-function ensureClientActionIdOnState(state: Record<string, unknown>, actionCode: string): string {
+function ensureClientActionIdOnState(state: Record<string, unknown>, actionCode: string, event?: Event): string {
   const existing = String((state as { __client_action_id?: unknown }).__client_action_id || "").trim();
   if (existing) return existing;
-  const generated = generateClientActionId(actionCode);
+  const generated = generateClientActionId(actionCode, event);
   (state as { __client_action_id?: string }).__client_action_id = generated;
   return generated;
 }
@@ -2536,7 +2536,7 @@ export function resolveActionLivenessNotice(
 export async function callRunStep(
   message: string | number,
   extraState?: Record<string, unknown>,
-  options?: { background?: boolean }
+  options?: { background?: boolean; activation?: Event }
 ): Promise<void> {
   const o = oa();
   const messageText = String(message || "").trim();
@@ -2544,7 +2544,7 @@ export async function callRunStep(
   const isBackgroundDispatch =
     options?.background === true ||
     String((extraState as Record<string, unknown> | undefined)?.__background_dispatch || "").trim().toLowerCase() === "true";
-  const observe = observeAttempt(messageText, isBackgroundDispatch || !messageText || messageText === ACTION_BOOTSTRAP_POLL);
+  const observe = observeAttempt(messageText, isBackgroundDispatch || !messageText || messageText === ACTION_BOOTSTRAP_POLL, options?.activation);
   const cleanExtraState =
     extraState && typeof extraState === "object"
       ? { ...extraState }
@@ -2572,7 +2572,7 @@ export async function callRunStep(
     }
     const clientActionId = ensureClientActionIdOnState(
       livenessState as Record<string, unknown>,
-      messageText || "TEXT_INPUT"
+      messageText || "TEXT_INPUT", options?.activation
     );
     const actionCodeEcho = String(messageText || "TEXT_INPUT").trim().toUpperCase();
     const livenessNotice = resolveActionLivenessNotice(livenessState as Record<string, unknown>, {
@@ -2675,7 +2675,7 @@ export async function callRunStep(
 
   const ensuredClientActionId = ensureClientActionIdOnState(
     nextState as Record<string, unknown>,
-    messageText || "TEXT_INPUT"
+    messageText || "TEXT_INPUT", options?.activation
   );
   const requestId = String((nextState as any).__request_id || "");
   const clientActionId = ensuredClientActionId;

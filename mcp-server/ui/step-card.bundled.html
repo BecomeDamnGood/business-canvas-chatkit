@@ -1902,6 +1902,8 @@
     "scores_incomplete",
     "view_missing",
     "content_missing",
+    "missing_or_mismatched_suggestion_snapshot",
+    "empty_first_suggestion",
     "older_epoch",
     "older_response_seq",
     "host_session_mismatch",
@@ -1911,31 +1913,118 @@
     "other"
   ];
   var actions = [
-    "ACTION_START",
-    "ACTION_STEP0_READY_START",
-    "ACTION_STEP0_META_RETURN",
-    "ACTION_TEXT_SUBMIT",
-    "ACTION_COMPARE_PICK_USER",
+    "ACTION_BIGWHY_ESCAPE_CONTINUE",
+    "ACTION_BIGWHY_ESCAPE_FINISH_LATER",
+    "ACTION_BIGWHY_EXPLAIN_ASK_3_QUESTIONS",
+    "ACTION_BIGWHY_EXPLAIN_GIVE_EXAMPLE",
+    "ACTION_BIGWHY_INTRO_EXPLAIN_IMPORTANCE",
+    "ACTION_BIGWHY_INTRO_GIVE_EXAMPLE",
+    "ACTION_BIGWHY_REFINE_ADJUST",
+    "ACTION_BIGWHY_REFINE_CONFIRM",
+    "ACTION_BIGWHY_SUGGESTIONS_CHOOSE_FOR_ME",
     "ACTION_COMPARE_PICK_SUGGESTION",
-    "ACTION_DREAM_INTRO_EXPLAIN_MORE",
-    "ACTION_DREAM_INTRO_START_EXERCISE",
-    "ACTION_DREAM_WHY_GIVE_SUGGESTIONS",
-    "ACTION_DREAM_WHY_START_EXERCISE",
-    "ACTION_DREAM_SUGGESTIONS_PICK_ONE",
-    "ACTION_DREAM_SUGGESTIONS_START_EXERCISE",
-    "ACTION_DREAM_REFINE_CONFIRM",
-    "ACTION_DREAM_REFINE_START_EXERCISE",
+    "ACTION_COMPARE_PICK_USER",
     "ACTION_DREAM_ESCAPE_CONTINUE",
     "ACTION_DREAM_ESCAPE_FINISH_LATER",
-    "ACTION_DREAM_SWITCH_TO_SELF",
     "ACTION_DREAM_EXPLAINER_CONTINUE",
     "ACTION_DREAM_EXPLAINER_FINISH_LATER",
-    "ACTION_DREAM_EXPLAINER_REFINE_CONFIRM",
-    "ACTION_DREAM_EXPLAINER_REFINE_ADJUST",
     "ACTION_DREAM_EXPLAINER_NEXT_STEP",
+    "ACTION_DREAM_EXPLAINER_REFINE_ADJUST",
+    "ACTION_DREAM_EXPLAINER_REFINE_CONFIRM",
     "ACTION_DREAM_EXPLAINER_SUBMIT_SCORES",
+    "ACTION_DREAM_INTRO_EXPLAIN_MORE",
+    "ACTION_DREAM_INTRO_START_EXERCISE",
+    "ACTION_DREAM_REFINE_CONFIRM",
+    "ACTION_DREAM_REFINE_START_EXERCISE",
+    "ACTION_DREAM_SUGGESTIONS_PICK_ONE",
+    "ACTION_DREAM_SUGGESTIONS_START_EXERCISE",
+    "ACTION_DREAM_SWITCH_TO_SELF",
+    "ACTION_DREAM_WHY_GIVE_SUGGESTIONS",
+    "ACTION_DREAM_WHY_START_EXERCISE",
+    "ACTION_ENTITY_ESCAPE_CONTINUE",
+    "ACTION_ENTITY_ESCAPE_FINISH_LATER",
+    "ACTION_ENTITY_EXAMPLE_CONFIRM",
+    "ACTION_ENTITY_EXAMPLE_REFINE",
+    "ACTION_ENTITY_FORMULATE_FOR_ME",
+    "ACTION_ENTITY_INTRO_EXPLAIN_MORE",
+    "ACTION_ENTITY_INTRO_FORMULATE",
+    "ACTION_ENTITY_SUGGESTIONS_CHOOSE_FOR_ME",
+    "ACTION_PRESENTATION_CHANGE",
+    "ACTION_PRESENTATION_ESCAPE_CONTINUE",
+    "ACTION_PRESENTATION_ESCAPE_FINISH_LATER",
+    "ACTION_PRESENTATION_MAKE",
+    "ACTION_PRODUCTSSERVICES_CONFIRM",
+    "ACTION_PURPOSE_CONFIRM_SINGLE",
+    "ACTION_PURPOSE_ESCAPE_CONTINUE",
+    "ACTION_PURPOSE_ESCAPE_FINISH_LATER",
+    "ACTION_PURPOSE_EXAMPLES_ASK_3_QUESTIONS",
+    "ACTION_PURPOSE_EXAMPLES_CHOOSE_FOR_ME",
+    "ACTION_PURPOSE_EXPLAIN_ASK_3_QUESTIONS",
+    "ACTION_PURPOSE_EXPLAIN_GIVE_EXAMPLES",
+    "ACTION_PURPOSE_INTRO_EXPLAIN_MORE",
+    "ACTION_PURPOSE_REFINE_ADJUST",
+    "ACTION_PURPOSE_REFINE_CONFIRM",
+    "ACTION_ROLE_ASK_GIVE_EXAMPLES",
+    "ACTION_ROLE_ESCAPE_CONTINUE",
+    "ACTION_ROLE_ESCAPE_FINISH_LATER",
+    "ACTION_ROLE_EXAMPLES_CHOOSE_FOR_ME",
+    "ACTION_ROLE_INTRO_EXPLAIN_MORE",
+    "ACTION_ROLE_INTRO_GIVE_EXAMPLES",
+    "ACTION_ROLE_REFINE_ADJUST",
+    "ACTION_ROLE_REFINE_CONFIRM",
+    "ACTION_RULES_ASK_EXPLAIN_MORE",
+    "ACTION_RULES_ASK_GIVE_EXAMPLE",
+    "ACTION_RULES_ASK_WRITE",
+    "ACTION_RULES_CONFIRM_ALL",
+    "ACTION_RULES_ESCAPE_CONTINUE",
+    "ACTION_RULES_ESCAPE_FINISH_LATER",
+    "ACTION_RULES_INTRO_EXPLAIN_MORE",
+    "ACTION_RULES_INTRO_GIVE_EXAMPLE",
+    "ACTION_RULES_INTRO_WRITE",
+    "ACTION_RULES_REFINE_ADJUST",
+    "ACTION_RULES_REFINE_CONFIRM",
+    "ACTION_START",
+    "ACTION_STEP0_META_RETURN",
+    "ACTION_STEP0_READY_START",
+    "ACTION_STRATEGY_ASK_3_QUESTIONS",
+    "ACTION_STRATEGY_ASK_GIVE_EXAMPLES",
+    "ACTION_STRATEGY_ASK_WRITE",
+    "ACTION_STRATEGY_CONFIRM_SATISFIED",
+    "ACTION_STRATEGY_CONSOLIDATE",
+    "ACTION_STRATEGY_ESCAPE_CONTINUE",
+    "ACTION_STRATEGY_ESCAPE_FINISH_LATER",
+    "ACTION_STRATEGY_EXAMPLES_CHOOSE_FOR_ME",
+    "ACTION_STRATEGY_FINAL_CONTINUE",
+    "ACTION_STRATEGY_INTRO_EXPLAIN_MORE",
+    "ACTION_STRATEGY_INTRO_FORMULATE",
+    "ACTION_STRATEGY_QUESTIONS_EXPLAIN_MORE",
+    "ACTION_STRATEGY_REFINE_EXPLAIN_MORE",
+    "ACTION_TARGETGROUP_EXPLAIN_ASK_QUESTIONS",
+    "ACTION_TARGETGROUP_INTRO_ASK_QUESTIONS",
+    "ACTION_TARGETGROUP_INTRO_EXPLAIN_MORE",
+    "ACTION_TARGETGROUP_POSTREFINE_ASK_QUESTIONS",
+    "ACTION_TARGETGROUP_POSTREFINE_CONFIRM",
+    "ACTION_TEXT_SUBMIT",
     "other"
   ];
+  var screens = [
+    "welcome",
+    "validation",
+    "dream",
+    "purpose",
+    "bigwhy",
+    "role",
+    "entity",
+    "strategy",
+    "targetgroup",
+    "productsservices",
+    "rulesofthegame",
+    "presentation"
+  ];
+  function observationScreen(step, mode) {
+    if (step === "step_0") return mode === "prestart" ? "welcome" : "validation";
+    return screens.find((s) => s === step && s !== "welcome" && s !== "validation");
+  }
   var errorClasses = [
     "TypeError",
     "RangeError",
@@ -2038,7 +2127,7 @@
         credentials: "omit",
         referrerPolicy: "no-referrer",
         redirect: "error",
-        keepalive: observations.some((e) => ["pagehide", "hidden", "runtime_error", "unhandled_rejection"].includes(e.signal)),
+        keepalive: observations.some((e) => ["pagehide", "hidden", "runtime_error", "unhandled_rejection", "click", "enter_submit", "dispatch", "result_visible"].includes(e.signal)),
         headers: { "Content-Type": "text/plain;charset=UTF-8" },
         body: JSON.stringify({ session_id: session, instance, observations, base_matches, widget_version, previous_failure })
       });
@@ -2087,15 +2176,26 @@
     if (pending.length === 12 || ["hidden", "pagehide", "runtime_error", "unhandled_rejection", "call_failed", "timeout"].includes(signal)) flush();
     else if (!timer) timer = setTimeout(flush, 150);
   }
-  function observeBlock(value) {
-    record(current, "submit_blocked", { outcome: outcomeFor(value) });
+  var activations = /* @__PURE__ */ new WeakMap();
+  function captureActivation(view, event, action, signal) {
+    const identity = { attempt: ++attempt, action, action_ref: Math.floor(Math.random() * 36 ** 8) };
+    activations.set(event, identity);
+    record(view, signal, identity);
   }
-  function observeAttempt(message, background) {
+  function activationSuffix(event) {
+    const ref = event && activations.get(event)?.action_ref;
+    return ref === void 0 ? void 0 : ref.toString(36).padStart(8, "0");
+  }
+  function observeBlock(value, event) {
+    record(current, "submit_blocked", { ...event && activations.get(event), outcome: outcomeFor(value) });
+  }
+  function observeAttempt(message, background, event) {
     const view = background || !enabled ? void 0 : current;
+    const activation = event && activations.get(event);
     const started = view ? performance.now() : 0;
-    const id = view ? ++attempt : 0;
+    const id = view ? activation?.attempt ?? ++attempt : 0;
     const action = actionFor(message);
-    let ref;
+    let ref = activation?.action_ref;
     return (signal, outcome, transport, idForMatch, error) => {
       if (!view) return;
       if (idForMatch) ref = actionReference(idForMatch, action);
@@ -2143,6 +2243,9 @@
         view.visibleSince = null;
         record(view, "left_view");
       }
+      if (visible && view.result && Array.from(view.intersecting).some((el) => el instanceof HTMLButtonElement || el.id === "prompt" && el.textContent?.trim() || el.id === "input" || el.id === "scoringPanel" || el.id === "statementsPanel" || el.id === "presentationPreview")) {
+        once("result_visible", view.result);
+      }
       if (visible) for (const element of view.intersecting) {
         if (element instanceof HTMLButtonElement) {
           const action = buttonAction(element);
@@ -2169,6 +2272,7 @@
       const element = document.querySelector(selector);
       if (element) targets.set(element, name);
     }
+    const preview = document.getElementById("presentationPreview");
     const buttons = document.querySelectorAll(".card button");
     if (view.screen === "welcome" && !document.querySelector('[data-bsc-action-role="start"]')) {
       once("missing_start");
@@ -2185,6 +2289,7 @@
         measure();
       }, { threshold: [0, 1e-3, 0.5] });
       targets.forEach((_, el) => observer.observe(el));
+      if (preview) observer.observe(preview);
       const changes = new MutationObserver(measure);
       buttons.forEach((el) => {
         const rect = el.getBoundingClientRect();
@@ -2213,10 +2318,15 @@
       document.addEventListener(name, (event) => {
         const button = event.target instanceof Element ? event.target.closest(".card button") : null;
         if (!button || name === "pointerdown" !== button.disabled) return;
-        record(view, button.disabled ? "disabled_press" : "click", { action: buttonAction(button) });
+        captureActivation(view, event, buttonAction(button), button.disabled ? "disabled_press" : "click");
       }, capture);
     }
     const input = document.querySelector("#input");
+    input?.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+        captureActivation(view, event, "ACTION_TEXT_SUBMIT", "enter_submit");
+      }
+    }, capture);
     input?.addEventListener("focus", () => once("focus_input"), { signal });
     input?.addEventListener("input", () => {
       const draft = Boolean(input.value.trim());
@@ -2323,6 +2433,10 @@
       if (!root || root.dataset.diagnostics === "off") return;
       const session = String(state.bootstrap_session_id || "");
       const seq = Number(state.response_seq);
+      const ack = state.ui_action_liveness;
+      const action = actionFor(String(ack?.action_code_echo || ""));
+      const ref = actionReference(String(ack?.client_action_id_echo || ""), action);
+      const origin = ref === void 0 ? void 0 : { action, action_ref: ref };
       const previous = current;
       if (previous?.visibleSince != null) {
         previous.visible += performance.now() - previous.visibleSince;
@@ -2346,7 +2460,7 @@
         } catch {
         }
       }
-      const same = previous && previous.session === session && previous.screen === screen && previous.phase === phase && previous.seq === seq;
+      const same = previous && previous.session === session && previous.screen === screen && previous.phase === phase && previous.seq === seq && previous.originRef === ref;
       const view = current = same ? previous : {
         screen,
         phase,
@@ -2360,6 +2474,8 @@
         intersecting: /* @__PURE__ */ new Set(),
         seen: /* @__PURE__ */ new Set()
       };
+      view.originRef = ref;
+      view.result = !error && ack?.ack_status === "accepted" && ack.state_advanced === true ? origin : void 0;
       if (same) {
         view.cleanup = new AbortController();
         view.intersecting.clear();
@@ -2369,6 +2485,7 @@
       if (!enabled) return;
       view.draft = Boolean(document.querySelector("#input")?.value.trim());
       if (!same) record(view, error ? "render_error" : "rendered", {
+        ...origin,
         viewport: window.innerWidth < 480 ? "small" : window.innerWidth < 768 ? "medium" : "large",
         ...error ? { outcome: outcomeFor(error) } : {},
         ...statements !== void 0 ? { statements: Math.min(1e4, statements) } : {}
@@ -5177,14 +5294,14 @@
   function parseBool(value) {
     return value === true || String(value || "").trim().toLowerCase() === "true";
   }
-  function generateClientActionId(actionCode) {
-    const suffix = Math.random().toString(36).slice(2, 10);
+  function generateClientActionId(actionCode, event) {
+    const suffix = activationSuffix(event) ?? Math.random().toString(36).slice(2, 10);
     return `ca_${Date.now()}_${String(actionCode || "ACTION").trim().toLowerCase()}_${suffix}`;
   }
-  function ensureClientActionIdOnState(state, actionCode) {
+  function ensureClientActionIdOnState(state, actionCode, event) {
     const existing = String(state.__client_action_id || "").trim();
     if (existing) return existing;
-    const generated = generateClientActionId(actionCode);
+    const generated = generateClientActionId(actionCode, event);
     state.__client_action_id = generated;
     return generated;
   }
@@ -5255,7 +5372,7 @@
     const messageText = String(message || "").trim();
     const isStartAction = messageText === "ACTION_START";
     const isBackgroundDispatch = options?.background === true || String(extraState?.__background_dispatch || "").trim().toLowerCase() === "true";
-    const observe = observeAttempt(messageText, isBackgroundDispatch || !messageText || messageText === ACTION_BOOTSTRAP_POLL);
+    const observe = observeAttempt(messageText, isBackgroundDispatch || !messageText || messageText === ACTION_BOOTSTRAP_POLL, options?.activation);
     const cleanExtraState = extraState && typeof extraState === "object" ? { ...extraState } : void 0;
     const latestSnapshot = globalThis.__BSC_LATEST__ || {};
     const latestState = toRecord2(latestSnapshot.state);
@@ -5279,7 +5396,8 @@
       }
       const clientActionId2 = ensureClientActionIdOnState(
         livenessState,
-        messageText || "TEXT_INPUT"
+        messageText || "TEXT_INPUT",
+        options?.activation
       );
       const actionCodeEcho = String(messageText || "TEXT_INPUT").trim().toUpperCase();
       const livenessNotice = resolveActionLivenessNotice(livenessState, {
@@ -5368,7 +5486,8 @@
     }
     const ensuredClientActionId = ensureClientActionIdOnState(
       nextState,
-      messageText || "TEXT_INPUT"
+      messageText || "TEXT_INPUT",
+      options?.activation
     );
     const requestId = String(nextState.__request_id || "");
     const clientActionId = ensuredClientActionId;
@@ -6109,24 +6228,24 @@ ${String(item || "").trim()}`.trim())
     }
     return requireComplete ? payload : hasAnyValue ? payload : null;
   }
-  function dispatchContractAction(action) {
-    if (getIsLoading()) return;
+  function dispatchContractAction(action, activation) {
+    if (getIsLoading()) return observeBlock("loading", activation);
     if (action.role === "start") {
       setSessionStarted(true);
       setSessionWelcomeShown(false);
-      callRunStep(action.actionCode, { started: "true" });
+      callRunStep(action.actionCode, { started: "true" }, { activation });
       return;
     }
     if (action.role === "score_submit") {
       const pendingScores = collectPendingScoresForContractAction();
       if (!pendingScores) {
-        observeBlock("scores_incomplete");
+        observeBlock("scores_incomplete", activation);
         return;
       }
-      callRunStep(action.actionCode, { __pending_scores: pendingScores });
+      callRunStep(action.actionCode, { __pending_scores: pendingScores }, { activation });
       return;
     }
-    callRunStep(action.actionCode);
+    callRunStep(action.actionCode, void 0, { activation });
   }
   function renderActionSurfaceButtons(params) {
     const container = document.getElementById(params.containerId);
@@ -6145,8 +6264,8 @@ ${String(item || "").trim()}`.trim())
       button.setAttribute("data-bsc-action-code", action.actionCode);
       button.setAttribute("data-bsc-action-role", action.role);
       button.setAttribute("data-bsc-action-surface", action.surface);
-      button.addEventListener("click", () => {
-        dispatchContractAction(action);
+      button.addEventListener("click", (event) => {
+        dispatchContractAction(action, event);
       });
       container.appendChild(button);
     }
@@ -6515,9 +6634,9 @@ ${String(item || "").trim()}`.trim())
       btn.type = "button";
       btn.textContent = label;
       btn.disabled = isLoading;
-      btn.addEventListener("click", () => {
-        if (getIsLoading()) return;
-        callRunStep(actionCode);
+      btn.addEventListener("click", (activation) => {
+        if (getIsLoading()) return observeBlock("loading", activation);
+        callRunStep(actionCode, void 0, { activation });
       });
       wrap.appendChild(btn);
     }
@@ -6672,7 +6791,7 @@ ${String(item || "").trim()}`.trim())
     const startHint = document.getElementById("startHint");
     const primaryActionWrap = document.getElementById("primaryActionWrap");
     const auxiliaryActionWrap = document.getElementById("auxiliaryActionWrap");
-    const diagnosticScreen = state.current_step === "dream" ? "dream" : state.current_step === "step_0" ? viewModeRaw === "prestart" ? "welcome" : "validation" : void 0;
+    const diagnosticScreen = observationScreen(state.current_step, viewModeRaw);
     if (!inputWrap || !btnStart2 || !startHint) {
       observeScreen(state, lang, diagnosticScreen, "blocked", void 0, "content_missing");
       return;
@@ -7777,17 +7896,17 @@ ${String(item || "").trim()}`.trim())
     const inputVal = (input.value || "").trim();
     setSendEnabled(inputVal.length > 0);
   }
-  function submitWidgetInput() {
-    if (getIsLoading()) return observeBlock("loading");
+  function submitWidgetInput(activation) {
+    if (getIsLoading()) return observeBlock("loading", activation);
     const input = document.getElementById("input");
-    if (input?.disabled === true || input?.readOnly === true) return observeBlock("read_only");
+    if (input?.disabled === true || input?.readOnly === true) return observeBlock("read_only", activation);
     const inputVal = (input?.value || "").trim();
-    if (!inputVal) return observeBlock("empty");
+    if (!inputVal) return observeBlock("empty", activation);
     clearPendingStep0Prewarm();
     const submitActionCode = actionCodeFromState("ui_action_text_submit");
     const submitPayloadMode = actionPayloadModeFromState("ui_action_text_submit") || "text";
     if (!submitActionCode) {
-      observeBlock("missing_action");
+      observeBlock("missing_action", activation);
       console.warn("[ui_action_missing]", { state_key: "ui_action_text_submit" });
       setInlineNotice(
         uiStringFromContract("error.contract.body")
@@ -7811,7 +7930,7 @@ ${String(item || "").trim()}`.trim())
       if (input) input.value = "";
       setSendEnabled(false);
       win.__dreamScoringScores = [];
-      callRunStep(submitActionCode, { __pending_scores: payloadScores });
+      callRunStep(submitActionCode, { __pending_scores: payloadScores }, { activation });
       return;
     }
     if (input) input.value = "";
@@ -7819,7 +7938,8 @@ ${String(item || "").trim()}`.trim())
     const pendingScores = collectPartialPendingScoresForContractAction();
     callRunStep(
       submitActionCode,
-      pendingScores ? { __text_submit: inputVal, __pending_scores: pendingScores } : { __text_submit: inputVal }
+      pendingScores ? { __text_submit: inputVal, __pending_scores: pendingScores } : { __text_submit: inputVal },
+      { activation }
     );
   }
   var inputEl = document.getElementById("input");
@@ -7834,23 +7954,24 @@ ${String(item || "").trim()}`.trim())
       const ev = event;
       if (ev.key === "Enter" && !ev.shiftKey && !ev.altKey && !ev.ctrlKey && !ev.metaKey) {
         ev.preventDefault();
-        submitWidgetInput();
+        submitWidgetInput(event);
       }
     });
     sync();
   }
   var sendEl = document.getElementById("send");
   if (sendEl) {
-    sendEl.addEventListener("click", () => {
-      submitWidgetInput();
+    sendEl.addEventListener("click", (event) => {
+      submitWidgetInput(event);
     });
   }
   var comparePickUser = document.getElementById("comparePickUser");
   if (comparePickUser) {
-    comparePickUser.addEventListener("click", () => {
-      if (getIsLoading()) return;
+    comparePickUser.addEventListener("click", (event) => {
+      if (getIsLoading()) return observeBlock("loading", event);
       const pendingAction = pendingInteractionAction("pick_user");
       if (!pendingAction?.actionCode || !pendingAction?.interactionId) {
+        observeBlock("missing_action", event);
         console.warn("[ui_pending_interaction_missing]", { action_id: "pick_user" });
         setInlineNotice(
           uiStringFromContract("error.contract.body")
@@ -7859,15 +7980,16 @@ ${String(item || "").trim()}`.trim())
       }
       callRunStep(pendingAction.actionCode, {
         __submitted_pending_interaction_id: pendingAction.interactionId
-      });
+      }, { activation: event });
     });
   }
   var comparePickSuggestion = document.getElementById("comparePickSuggestion");
   if (comparePickSuggestion) {
-    comparePickSuggestion.addEventListener("click", () => {
-      if (getIsLoading()) return;
+    comparePickSuggestion.addEventListener("click", (event) => {
+      if (getIsLoading()) return observeBlock("loading", event);
       const pendingAction = pendingInteractionAction("pick_suggestion");
       if (!pendingAction?.actionCode || !pendingAction?.interactionId) {
+        observeBlock("missing_action", event);
         console.warn("[ui_pending_interaction_missing]", { action_id: "pick_suggestion" });
         setInlineNotice(
           uiStringFromContract("error.contract.body")
@@ -7876,16 +7998,17 @@ ${String(item || "").trim()}`.trim())
       }
       callRunStep(pendingAction.actionCode, {
         __submitted_pending_interaction_id: pendingAction.interactionId
-      });
+      }, { activation: event });
     });
   }
   var btnStart = document.getElementById("btnStart");
   if (btnStart) {
-    btnStart.addEventListener("click", () => {
-      if (getIsLoading()) return;
+    btnStart.addEventListener("click", (event) => {
+      if (getIsLoading()) return observeBlock("loading", event);
       clearPendingStep0Prewarm();
       const actionCode = actionCodeFromState("ui_action_start");
       if (!actionCode) {
+        observeBlock("missing_action", event);
         console.warn("[ui_action_missing]", { state_key: "ui_action_start" });
         setInlineNotice(
           uiStringFromContract("error.contract.body")
@@ -7895,7 +8018,7 @@ ${String(item || "").trim()}`.trim())
       }
       setSessionStarted(true);
       setSessionWelcomeShown(false);
-      callRunStep(actionCode, { started: "true" });
+      callRunStep(actionCode, { started: "true" }, { activation: event });
     });
   }
   if (typeof window !== "undefined") {

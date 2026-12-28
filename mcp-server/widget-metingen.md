@@ -1,6 +1,27 @@
-# Welkomstscherm en Droom onderzoeken
+# Technische blokkades per canvasstap onderzoeken
 
-## Begin bij het rapport
+## Volg één poging van klik tot zichtbaar resultaat
+
+Het lokale tijdlijnrapport hieronder bevat per sessie een lijst `attempts` voor alle stappen van Welkom tot en met Presentatie. Het bestaande webdashboard toont de samenvatting van de eerste schermen. Begin voor technische blokkades bij de pogingen.
+
+- `widget` en `attempt` identificeren één poging binnen de sessie. De widget registreert ook Enter in het invoerveld en een waargenomen druk op een uitgeschakelde knop. Een herladen widget begint opnieuw te tellen.
+- `activation`, `screen`, `phase` en `action` beschrijven de bediening. `dispatched`, `server` en `received` laten zien welke delen van de verzending en ontvangst gemeten zijn. `link` koppelt de actiecode en de willekeurige referentie aan de server. Het rapport koppelt geen losse klik aan een aanvraag op basis van tijd.
+- `visible_response` vereist een bediening, verzending, unieke serverbevestiging, ontvangst en acceptatie door de widget. Het opgebouwde scherm moet overeenkomen met het door de server gemelde scherm. De widget moet bovendien een knop, invoerveld, vraag, scorepaneel, uitspraken of presentatie in beeld hebben gemeten in een zichtbaar document. Dit bewijst geen inhoudelijke juistheid, begrip of voltooiing van de stap.
+- `disabled_press`, `submit_blocked` en `debounced` tonen lokale beperkingen. Controleer `reason` voordat je een technische fout concludeert. Een onvolledige beoordeling kan bijvoorbeeld volgens de spelregels worden tegengehouden.
+- `call_failed`, `timeout`, `rejected`, `server_rejected`, `render_error` en `screen_mismatch` verdienen afzonderlijk onderzoek. Vergelijk `expected`, `rendered` en `visible`. Bij `laterVisibleAttempt` had een latere bediening van dezelfde actie op hetzelfde scherm en in dezelfde fase binnen deze widget een zichtbaar antwoord. Invoer kan verschillen.
+- `unconfirmed` betekent onvoldoende bewijs. Dat geldt ook voor oudere widgets zonder de nieuwe metingen. Ontbrekende metingen of het uitblijven van een nieuwe poging bewijzen geen uitval of vrijwillige stop.
+- Afgewezen meetverzoeken blijven apart onder `events`. Na schemacontrole en quotacontrole bevat het veld `attempts` daar eventueel de onbevestigde reeks volgnummer/poging/signaal/actie/referentie/uitkomst/foutsoort. Deze gegevens tellen niet mee als geaccepteerde interacties.
+
+## Controleer de meting lokaal
+
+Gebruik vanaf `mcp-server` een omgeving waarin Playwright met Chromium beschikbaar is. De browserproef gebruikt de gegenereerde widget, een gesimuleerde ChatGPT-host en een lokale meetserver met tijdelijke sessies in het geheugen. Alle externe paginaverzoeken worden onderschept.
+
+```bash
+npm run build:ui
+NODE_ENV=test TS_NODE_TRANSPILE_ONLY=true node --loader ts-node/esm scripts/check-widget-attempts.mjs
+```
+
+## Webdashboard voor de eerste schermen
 
 Open `/reports` en kies een periode waarin de versie met deze metingen actief was. De tabellen **Welcome screen** en **Dream** tonen unieke sessies. **All** telt sessies met een bijbehorende serverrespons. **No later step** telt daarbinnen de sessies zonder een verder gelegen stap in dezelfde periode. Bij Welkom betekent dat geen interactieve stap. Bij Droom betekent het geen Bestaansreden of verder gelegen stap. Ook een sessie die teruggaat naar een eerdere stap telt maar één keer. De rijen overlappen en de aantallen tellen dus niet op.
 

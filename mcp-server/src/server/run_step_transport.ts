@@ -1,7 +1,7 @@
 import type { RequestTrace } from "./request_trace.js";
 import { sessionRef } from "./shared_session_store.js";
 import { emitUsageAnalyticsEvents } from "../handlers/run_step_response.js";
-import { actionReference } from "../shared/widget_observation.js";
+import { actionReference, observationScreen } from "../shared/widget_observation.js";
 import { readFileSync } from "node:fs";
 
 import {
@@ -438,9 +438,11 @@ async function runStepHandler(args: RunStepHandlerArgs, trace?: RequestTrace): P
           validation_input_present: typeof resultState.normalized_user_input === "string" && resultState.normalized_user_input.trim() !== "",
         } : {}),
         observation_screen: process.env.WIDGET_DIAGNOSTICS === "0" ? "" :
-          resultState.current_step === "step_0" && resultUiView.mode === "prestart" ? "welcome" :
-          resultState.current_step === "step_0" && resultUiView.mode === "interactive" ? "validation" :
-          resultState.current_step === "dream" && resultUiView.mode === "interactive" ? "dream" : "",
+          observationScreen(resultState.current_step, resultUiView.mode) ?? "",
+        // Only known machine codes. Never expose the suggestion text or error payload.
+        rejection_detail: resultErrorType === "invalid_state"
+          ? ["missing_or_mismatched_suggestion_snapshot", "empty_first_suggestion"]
+            .find(code => code === toRecord(resultError.details).reason) : undefined,
         ui_action_start_present: safeString(resultState.ui_action_start ?? "") === "ACTION_START",
         host_widget_session_id_present: context.hostWidgetSessionId ? "true" : "false",
         active_specialist: specialistMeta,

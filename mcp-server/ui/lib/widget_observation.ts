@@ -8,7 +8,7 @@ type Details = Fault & Partial<Pick<Observation, "action" | "action_ref" | "targ
 type View = {
   session: string; seq: number; screen: Screen; phase: Phase; started: number;
   intersecting: Set<Element>; visibleSince: number | null; visible: number; draft: boolean;
-  cleanup: AbortController; seen: Set<string>;
+  cleanup: AbortController; seen: Set<string>; result?: Details; originRef?: number;
 };
 
 let current: View | undefined;
@@ -80,7 +80,7 @@ async function deliver(session: string, observations: Observation[]): Promise<bo
       ? {first: previous.first, last: previous.last, status: previous.status} : undefined;
     const response = await fetch(endpoint.href, {
       method: "POST", credentials: "omit", referrerPolicy: "no-referrer", redirect: "error",
-      keepalive: observations.some(e => ["pagehide","hidden","runtime_error","unhandled_rejection"].includes(e.signal)),
+      keepalive: observations.some(e => ["pagehide","hidden","runtime_error","unhandled_rejection","click","enter_submit","dispatch","result_visible"].includes(e.signal)),
       headers: { "Content-Type": "text/plain;charset=UTF-8" },
       body: JSON.stringify({ session_id: session, instance, observations, base_matches, widget_version, previous_failure }),
     });
@@ -126,17 +126,35 @@ function record(view: View | undefined, signal: Signal, details: Details = {}) {
   else if (!timer) timer = setTimeout(flush, 150);
 }
 
-export function observeBlock(value: string) {
-  record(current, "submit_blocked", {outcome: outcomeFor(value)});
+// Key by the actual DOM event, never by the most recent click or a time window.
+type Activation = { attempt: number; action: NonNullable<Observation["action"]>; action_ref?: number };
+const activations = new WeakMap<Event, Activation>();
+
+function captureActivation(view: View, event: Event, action: Activation["action"],
+  signal: "click" | "disabled_press" | "enter_submit") {
+  const identity = { attempt: ++attempt, action, action_ref: Math.floor(Math.random() * 36 ** 8) };
+  activations.set(event, identity);
+  record(view, signal, identity);
+}
+
+// Preserve the existing wire format. Only an explicit activation can supply a suffix.
+export function activationSuffix(event?: Event) {
+  const ref = event && activations.get(event)?.action_ref;
+  return ref === undefined ? undefined : ref.toString(36).padStart(8, "0");
+}
+
+export function observeBlock(value: string, event?: Event) {
+  record(current, "submit_blocked", {...(event && activations.get(event)), outcome: outcomeFor(value)});
 }
 
 // Capture the original screen. A successful response may render a different step before acknowledgement.
-export function observeAttempt(message: string, background: boolean) {
+export function observeAttempt(message: string, background: boolean, event?: Event) {
   const view = background || !enabled ? undefined : current;
+  const activation = event && activations.get(event);
   const started = view ? performance.now() : 0;
-  const id = view ? ++attempt : 0;
+  const id = view ? activation?.attempt ?? ++attempt : 0;
   const action = actionFor(message);
-  let ref: number | undefined;
+  let ref = activation?.action_ref;
   return (signal: Signal, outcome?: string, transport?: Observation["transport"], idForMatch?: string, error?: unknown) => {
     if (!view) return;
     if (idForMatch) ref = actionReference(idForMatch, action);
@@ -177,6 +195,13 @@ function watch(view: View) {
       view.visibleSince = null;
       record(view, "left_view");
     }
+    // A render alone is not proof of visibility. Exclude the persistent card shell.
+    if (visible && view.result && Array.from(view.intersecting).some(el =>
+      el instanceof HTMLButtonElement || (el.id === "prompt" && el.textContent?.trim()) ||
+      el.id === "input" || el.id === "scoringPanel" || el.id === "statementsPanel" ||
+      el.id === "presentationPreview")) {
+      once("result_visible", view.result);
+    }
     if (visible) for (const element of view.intersecting) {
       if (element instanceof HTMLButtonElement) {
         const action = buttonAction(element);
@@ -197,6 +222,7 @@ function watch(view: View) {
     const element = document.querySelector(selector);
     if (element) targets.set(element, name);
   }
+  const preview = document.getElementById("presentationPreview");
   const buttons = document.querySelectorAll<HTMLButtonElement>(".card button");
   if (view.screen === "welcome" && !document.querySelector('[data-bsc-action-role="start"]')) {
     once("missing_start");
@@ -214,6 +240,7 @@ function watch(view: View) {
       measure();
     }, { threshold: [0, 0.001, 0.5] });
     targets.forEach((_, el) => observer.observe(el));
+    if (preview) observer.observe(preview);
     const changes = new MutationObserver(measure);
     buttons.forEach(el => {
       const rect = el.getBoundingClientRect();
@@ -238,10 +265,15 @@ function watch(view: View) {
     document.addEventListener(name, event => {
       const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>(".card button") : null;
       if (!button || (name === "pointerdown") !== button.disabled) return;
-      record(view, button.disabled ? "disabled_press" : "click", {action: buttonAction(button)});
+      captureActivation(view, event, buttonAction(button), button.disabled ? "disabled_press" : "click");
     }, capture);
   }
   const input = document.querySelector<HTMLTextAreaElement>("#input");
+  input?.addEventListener("keydown", event => {
+    if (event.key === "Enter" && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      captureActivation(view, event, "ACTION_TEXT_SUBMIT", "enter_submit");
+    }
+  }, capture);
   input?.addEventListener("focus", () => once("focus_input"), {signal});
   input?.addEventListener("input", () => {
     const draft = Boolean(input.value.trim());
@@ -339,6 +371,10 @@ export function observeScreen(
     if (!root || root.dataset.diagnostics === "off") return;
     const session = String(state.bootstrap_session_id || "");
     const seq = Number(state.response_seq);
+    const ack = state.ui_action_liveness as Record<string, unknown> | undefined;
+    const action = actionFor(String(ack?.action_code_echo || ""));
+    const ref = actionReference(String(ack?.client_action_id_echo || ""), action);
+    const origin = ref === undefined ? undefined : {action, action_ref: ref};
     const previous = current;
     if (previous?.visibleSince != null) {
       previous.visible += performance.now() - previous.visibleSince;
@@ -360,11 +396,13 @@ export function observeScreen(
       try { if (sessionStorage.getItem(preference) === "1") enabled = false; } catch { /* opaque sandbox */ }
     }
     const same = previous && previous.session === session && previous.screen === screen &&
-      previous.phase === phase && previous.seq === seq;
+      previous.phase === phase && previous.seq === seq && previous.originRef === ref;
     const view: View = current = same ? previous : {
       screen, phase, session, seq, started: performance.now(), visibleSince: null, visible: 0,
       draft: false, cleanup: new AbortController(), intersecting: new Set<Element>(), seen: new Set<string>(),
     };
+    view.originRef = ref;
+    view.result = !error && ack?.ack_status === "accepted" && ack.state_advanced === true ? origin : undefined;
     if (same) {
       view.cleanup = new AbortController();
       view.intersecting.clear();
@@ -374,6 +412,7 @@ export function observeScreen(
     if (!enabled) return;
     view.draft = Boolean(document.querySelector<HTMLTextAreaElement>("#input")?.value.trim());
     if (!same) record(view, error ? "render_error" : "rendered", {
+      ...origin,
       viewport: window.innerWidth < 480 ? "small" : window.innerWidth < 768 ? "medium" : "large",
       ...(error ? { outcome: outcomeFor(error) } : {}),
       ...(statements !== undefined ? {statements: Math.min(10000, statements)} : {}),
